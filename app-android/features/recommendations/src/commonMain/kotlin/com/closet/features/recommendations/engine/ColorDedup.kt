@@ -1,9 +1,9 @@
 package com.closet.features.recommendations.engine
 
 /**
- * The key near-duplicate trimming groups candidates by, shared by serving
- * ([OutfitRecommendationEngine]) and training ([com.closet.features.recommendations.engine.learning.HistoricalStratumBuilder])
- * so their control sets agree. Two items of one role with the same key are near-identical.
+ * The key [OutfitRecommendationEngine]'s near-duplicate trimming groups candidates by. Two items
+ * of one role with the same key are near-identical. (Training no longer uses it: the historical
+ * strata stopped de-duplicating in #135.)
  *
  * The colour part, in order:
  * 1. [EngineItem.colorHexes] non-empty: the sorted, distinct set of each tag's colour-name hex
