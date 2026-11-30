@@ -1,6 +1,7 @@
 package com.closet.features.recommendations
 
 import com.closet.core.data.dao.CandidateItem
+import com.closet.core.data.dao.ItemSeasonName
 import com.closet.core.data.dao.ItemTempPercentiles
 import com.closet.core.data.repository.RecommendationRepository
 import com.closet.core.data.util.DataResult
@@ -26,12 +27,12 @@ class RecommendationPipelineTest {
 
     private fun candidate(id: Long, role: String) = CandidateItem(
         id = id, name = "Item $id", imagePath = null, categoryId = null,
-        subcategoryId = id, outfitRole = role, warmthLayer = null,
+        subcategoryId = id, outfitRole = role, warmthLayer = null, washStatus = "Clean",
     )
 
     private fun repo(candidates: List<CandidateItem>): RecommendationRepository {
         val repo = mockk<RecommendationRepository>()
-        coEvery { repo.getCandidates(any(), any(), any(), any()) } returns DataResult.Success(candidates)
+        coEvery { repo.getCandidates() } returns DataResult.Success(candidates)
         coEvery { repo.getTempPercentiles(any()) } returns DataResult.Success(emptyList())
         coEvery { repo.getRainSuitability(any()) } returns DataResult.Success(emptyList())
         coEvery { repo.getWindSuitability(any()) } returns DataResult.Success(emptyList())
@@ -45,6 +46,7 @@ class RecommendationPipelineTest {
         coEvery { repo.getSavedItemCounts(any()) } returns DataResult.Success(emptyList())
         coEvery { repo.getSavedOutfitCount() } returns DataResult.Success(0)
         coEvery { repo.getItemOccasionNames(any()) } returns DataResult.Success(emptyList())
+        coEvery { repo.getItemSeasonNames(any()) } returns DataResult.Success(emptyList())
         coEvery { repo.getItemColorHexes(any()) } returns DataResult.Success(emptyList())
         coEvery { repo.getItemEmbeddings(any(), any()) } returns DataResult.Success(emptyMap())
         coEvery { repo.getItemEmbeddings(any()) } returns DataResult.Success(emptyMap())
@@ -116,6 +118,46 @@ class RecommendationPipelineTest {
         assertTrue(items.getValue(3).rainReady)
         assertEquals(WarmthLevel.NONE, items.getValue(4).warmthLevel)
         assertFalse(items.getValue(4).rainReady)
+    }
+
+    @Test fun `a dirty item is not suggested unless the wash is included`() = runTest {
+        val wardrobe = listOf(
+            candidate(1, "Top").copy(washStatus = "Dirty"),
+            candidate(2, "Bottom"),
+        )
+        val pipeline = pipeline(repo(wardrobe))
+
+        assertEquals(emptyList(), pipeline.run(request(seed = 42)))
+
+        val combos = pipeline.run(request(seed = 42).copy(includeWash = true))
+        assertTrue(combos.isNotEmpty())
+        assertTrue(combos.all { combo -> combo.items.any { it.id == 1L } })
+    }
+
+    @Test fun `an untagged core item matches a requested occasion`() = runTest {
+        val wardrobe = listOf(candidate(1, "Top"), candidate(2, "Bottom"))
+        val repo = repo(wardrobe)
+        coEvery { repo.getOccasionName(7L) } returns DataResult.Success("Work/Business")
+
+        val combos = pipeline(repo).run(request(seed = 42).copy(occasionId = 7L))
+
+        assertTrue(combos.isNotEmpty())
+    }
+
+    @Test fun `an out-of-season item is a candidate`() = runTest {
+        val wardrobe = listOf(candidate(1, "Top"), candidate(2, "Bottom"))
+        val repo = repo(wardrobe)
+        coEvery { repo.getItemSeasonNames(any()) } returns DataResult.Success(
+            listOf(ItemSeasonName(1, "Summer"), ItemSeasonName(2, "Summer")),
+        )
+
+        val january = request(seed = 42).copy(today = LocalDate(2031, 1, 10))
+        val combos = pipeline(repo).run(january)
+
+        assertTrue(combos.isNotEmpty())
+        val input = pipeline(repo).engineInput(january)!!
+        assertEquals("Winter", input.calendarSeason)
+        assertEquals(setOf("Summer"), input.candidates.first { it.id == 1L }.seasonNames)
     }
 
     @Test fun `no candidates gives an empty list without further queries`() = runTest {

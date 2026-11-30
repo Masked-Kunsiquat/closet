@@ -9,7 +9,7 @@ import androidx.room.Query
 // ---------------------------------------------------------------------------
 
 /**
- * A single clothing item candidate returned by the hard-filter query.
+ * A single clothing item candidate returned by the candidate query (every Active item).
  * Carries all fields the engine needs for scoring, completeness checks, and
  * color/pattern decisions — no extra round-trips required.
  *
@@ -24,6 +24,7 @@ import androidx.room.Query
  *   Null when the item has no category assigned.
  * @property warmthOverride The user's warmth level for the item (0..4), or null to use the derived level.
  * @property rainReadyOverride The user's rain-ready flag for the item, or null to use the derived flag.
+ * @property washStatus Value of clothing_items.wash_status (Clean/Dirty); the engine decides whether dirty items are usable.
  */
 data class CandidateItem(
     val id: Long,
@@ -35,6 +36,7 @@ data class CandidateItem(
     @ColumnInfo(name = "warmth_layer") val warmthLayer: String?,
     @ColumnInfo(name = "warmth_override") val warmthOverride: Int? = null,
     @ColumnInfo(name = "rain_ready_override") val rainReadyOverride: Boolean? = null,
+    @ColumnInfo(name = "wash_status") val washStatus: String,
 )
 
 /**
@@ -190,10 +192,17 @@ data class ItemCount(
     @ColumnInfo(name = "item_count") val count: Int
 )
 
-/** One occasion name tagged on an item. */
+/** One occasion tagged on an item, by name and id. */
 data class ItemOccasionName(
     @ColumnInfo(name = "clothing_item_id") val clothingItemId: Long,
-    @ColumnInfo(name = "occasion_name") val occasionName: String
+    @ColumnInfo(name = "occasion_name") val occasionName: String,
+    @ColumnInfo(name = "occasion_id") val occasionId: Long,
+)
+
+/** One season name tagged on an item. */
+data class ItemSeasonName(
+    @ColumnInfo(name = "clothing_item_id") val clothingItemId: Long,
+    @ColumnInfo(name = "season_name") val seasonName: String,
 )
 
 /**
@@ -278,37 +287,15 @@ data class TrainingWearLogItemRow(
  * All queries are one-shot suspending functions (not Flow) because the engine
  * runs on demand rather than reacting to DB changes.
  *
- * Season hard-filter logic
- * -------------------------
- * An item passes the season filter if ANY of the following is true:
- *   1. Calendar mode: the item has a season whose name matches [calendarSeason]
- *      (passed in as "Spring", "Summer", "Fall", or "Winter", the seeded `seasons.name` values).
- *   2. Temperature-band mode: the item has a season whose temp_low_c / temp_high_c
- *      range overlaps the forecast range ([tempLow], [tempHigh]).
- *   3. The item has a season whose name = 'All Season'.
- *
- * When [tempLow]/[tempHigh] are both null (weather sheet skipped), condition 2
- * never matches and only calendar mode + All Season applies.
- *
- * Occasion filter
- * ---------------
- * When [occasionId] is null the occasion EXISTS sub-select is skipped entirely.
- * When non-null, only items that have that occasion in clothing_item_occasions pass.
+ * Season, occasion and wash filtering is not done here: [getCandidates] returns every Active
+ * item, and the engine applies those filters itself.
  */
 @Dao
 interface RecommendationDao {
 
     /**
-     * Returns all Active + Clean clothing items that pass the season and (optionally)
-     * occasion hard filters. These form the initial candidate pool for the engine.
-     *
-     * The season sub-select uses an OR of three conditions. Items with no seasons
-     * tagged do NOT pass (the EXISTS sub-select returns false).
-     *
-     * @param calendarSeason Current calendar season name (e.g. "Winter").
-     * @param tempLow        Today's forecast low °C, or null if weather was skipped.
-     * @param tempHigh       Today's forecast high °C, or null if weather was skipped.
-     * @param occasionId     Required occasion ID, or null to skip the occasion filter.
+     * Returns every Active clothing item, with no season, occasion or wash filter. The engine
+     * filters on wash status, occasion and season itself.
      */
     @Query("""
         SELECT
@@ -320,45 +307,13 @@ interface RecommendationDao {
             cat.outfit_role,
             cat.warmth_layer,
             ci.warmth_override,
-            ci.rain_ready_override
+            ci.rain_ready_override,
+            ci.wash_status
         FROM clothing_items ci
         LEFT JOIN categories cat ON ci.category_id = cat.id
-        WHERE ci.status     = 'Active'
-          AND ci.wash_status = 'Clean'
-          AND EXISTS (
-              SELECT 1
-              FROM clothing_item_seasons cis
-              JOIN seasons s ON cis.season_id = s.id
-              WHERE cis.clothing_item_id = ci.id
-                AND (
-                    s.name = 'All Season'
-                    OR s.name = :calendarSeason
-                    OR (
-                        :tempLow  IS NOT NULL
-                        AND :tempHigh IS NOT NULL
-                        AND s.temp_low_c  IS NOT NULL
-                        AND s.temp_high_c IS NOT NULL
-                        AND :tempHigh >= s.temp_low_c
-                        AND :tempLow  <= s.temp_high_c
-                    )
-                )
-          )
-          AND (
-              :occasionId IS NULL
-              OR EXISTS (
-                  SELECT 1
-                  FROM clothing_item_occasions cio
-                  WHERE cio.clothing_item_id = ci.id
-                    AND cio.occasion_id = :occasionId
-              )
-          )
+        WHERE ci.status = 'Active'
     """)
-    suspend fun getCandidates(
-        calendarSeason: String,
-        tempLow: Double?,
-        tempHigh: Double?,
-        occasionId: Long?
-    ): List<CandidateItem>
+    suspend fun getCandidates(): List<CandidateItem>
 
     /**
      * Returns all temperature log rows for each item in [itemIds] where both
@@ -571,15 +526,29 @@ interface RecommendationDao {
     @Query("SELECT COUNT(*) FROM outfits")
     suspend fun getSavedOutfitCount(): Int
 
-    /** Occasion names tagged on [itemIds] (used to derive formality). */
+    /** Occasions (name and id) tagged on [itemIds]; names derive formality, ids drive the occasion filter. */
     @Query("""
-        SELECT cio.clothing_item_id, o.name AS occasion_name
+        SELECT cio.clothing_item_id, o.name AS occasion_name, o.id AS occasion_id
         FROM clothing_item_occasions cio
         JOIN occasions o ON cio.occasion_id = o.id
         WHERE cio.clothing_item_id IN (:itemIds)
         ORDER BY cio.clothing_item_id ASC
     """)
     suspend fun getItemOccasionNames(itemIds: List<Long>): List<ItemOccasionName>
+
+    /** Season names tagged on [itemIds]. */
+    @Query("""
+        SELECT cis.clothing_item_id, s.name AS season_name
+        FROM clothing_item_seasons cis
+        JOIN seasons s ON cis.season_id = s.id
+        WHERE cis.clothing_item_id IN (:itemIds)
+        ORDER BY cis.clothing_item_id ASC
+    """)
+    suspend fun getItemSeasonNames(itemIds: List<Long>): List<ItemSeasonName>
+
+    /** The name of occasion [id], or null when there is no such occasion. */
+    @Query("SELECT name FROM occasions WHERE id = :id")
+    suspend fun getOccasionName(id: Long): String?
 
     /** Non-null color hexes tagged on [itemIds] with family, measured hex, share and neutrality, in a stable order. */
     @Query("""

@@ -248,8 +248,8 @@ class OutfitRecommendationEngine private constructor(
         beamPerCore: Int,
     ): List<OutfitCombo> {
         if (topN == 0) return emptyList()
-        // 1. Hard filter — redundant safety guard on top of DAO filter
-        val safeItems = input.candidates.filter { isActiveAndClean(it) }
+        // 1. Hard filter: wash status, and the occasion for core items
+        val safeItems = input.candidates.filter { usable(it, input) }
         if (safeItems.isEmpty()) return emptyList()
 
         // 2. Score each item individually
@@ -394,15 +394,15 @@ class OutfitRecommendationEngine private constructor(
     // Step 1 — Hard filter
     // -------------------------------------------------------------------------
 
-    /** Returns true if the item is Active + Clean (both must be true). */
-    private fun isActiveAndClean(item: EngineItem): Boolean {
-        // CandidateItem does not carry status/wash_status directly — those are enforced
-        // by the DAO query. This check is a defensive guard using the EngineItem contract:
-        // EngineItems are always constructed from DAO-filtered results, so we accept all
-        // items that arrive here. The hard filter is therefore a no-op by design —
-        // the guard exists to prevent future regressions if construction changes.
-        // (If EngineItem gains status fields in the future, filter them here.)
-        return true
+    /**
+     * An item is usable when it is clean (or the wash is included) and, for a Top, Bottom or
+     * OnePiece under a requested occasion, it is tagged for that occasion or has no occasion tags.
+     */
+    private fun usable(item: EngineItem, input: EngineInput): Boolean {
+        if (!item.isClean && !input.includeWash) return false
+        val occasion = input.occasion ?: return true
+        if (item.outfitRole !in CORE_ROLES) return true
+        return item.occasionIds.isEmpty() || occasion.id in item.occasionIds
     }
 
     // -------------------------------------------------------------------------

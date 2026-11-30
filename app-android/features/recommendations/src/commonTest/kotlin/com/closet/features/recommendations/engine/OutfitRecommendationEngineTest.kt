@@ -50,7 +50,7 @@ class OutfitRecommendationEngineTest {
     }
 
     @Test
-    fun `items without seasons cannot form combos if no valid core`() {
+    fun `items without a core role cannot form combos`() {
         // One Accessory and one Footwear — valid optional roles but no core
         val items = listOf(
             item(id = 1, role = "Footwear"),

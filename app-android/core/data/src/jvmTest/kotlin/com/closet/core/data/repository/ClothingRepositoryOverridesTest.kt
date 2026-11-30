@@ -78,7 +78,7 @@ class ClothingRepositoryOverridesTest {
         ).data
 
         val candidates = testDb.db.recommendationDao()
-            .getCandidates(calendarSeason = "Winter", tempLow = null, tempHigh = null, occasionId = null)
+            .getCandidates()
             .associateBy { it.id }
         assertEquals(4, candidates.getValue(coat).warmthOverride)
         assertEquals(true, candidates.getValue(coat).rainReadyOverride)

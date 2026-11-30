@@ -307,7 +307,7 @@ class RecommendationViewModel(
     /**
      * Runs the full engine pipeline:
      * 1. Transitions to [Loading].
-     * 2. Calls [RecommendationRepository.getCandidates] for the hard-filtered pool.
+     * 2. Calls [RecommendationRepository.getCandidates] for the candidate pool.
      * 3. Executes the four score queries in parallel.
      * 4. Maps results to [EngineInput] (including [CandidateItem] → [EngineItem]).
      * 5. Calls [OutfitRecommendationEngine.recommend], excluding every combo shown so far this

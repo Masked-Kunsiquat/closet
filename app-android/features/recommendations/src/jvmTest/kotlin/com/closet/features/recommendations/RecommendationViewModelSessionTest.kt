@@ -58,7 +58,7 @@ class RecommendationViewModelSessionTest {
 
     private fun candidate(id: Long, role: String) = CandidateItem(
         id = id, name = "Item $id", imagePath = null, categoryId = null,
-        subcategoryId = id, outfitRole = role, warmthLayer = null,
+        subcategoryId = id, outfitRole = role, warmthLayer = null, washStatus = "Clean",
     )
 
     // Always returns null, so the AI path takes the programmatic fallback.
@@ -76,7 +76,7 @@ class RecommendationViewModelSessionTest {
         repo: RecommendationRepository = mockk<RecommendationRepository>(),
         engine: OutfitRecommendationEngine = OutfitRecommendationEngine(),
     ): RecommendationViewModel {
-        coEvery { repo.getCandidates(any(), any(), any(), any()) } returns DataResult.Success(
+        coEvery { repo.getCandidates() } returns DataResult.Success(
             listOf(candidate(1, "Top"), candidate(2, "Top"), candidate(3, "Bottom"), candidate(4, "Bottom"))
         )
         coEvery { repo.getTempPercentiles(any()) } returns DataResult.Success(emptyList())
@@ -92,6 +92,7 @@ class RecommendationViewModelSessionTest {
         coEvery { repo.getSavedItemCounts(any()) } returns DataResult.Success(emptyList())
         coEvery { repo.getSavedOutfitCount() } returns DataResult.Success(0)
         coEvery { repo.getItemOccasionNames(any()) } returns DataResult.Success(emptyList())
+        coEvery { repo.getItemSeasonNames(any()) } returns DataResult.Success(emptyList())
         coEvery { repo.getItemColorHexes(any()) } returns DataResult.Success(emptyList())
         coEvery { repo.getItemEmbeddings(any(), any()) } returns DataResult.Success(emptyMap())
         coEvery { repo.getItemEmbeddings(any()) } returns DataResult.Success(emptyMap())
@@ -153,8 +154,8 @@ class RecommendationViewModelSessionTest {
         coEvery { repo.getSavedOutfitCount() } returns DataResult.Success(4)
         coEvery { repo.getItemOccasionNames(any()) } returns DataResult.Success(
             listOf(
-                ItemOccasionName(1, "Formal"), ItemOccasionName(1, "Casual"),
-                ItemOccasionName(1, "My Gala"), ItemOccasionName(2, "My Gala"),
+                ItemOccasionName(1, "Formal", 10), ItemOccasionName(1, "Casual", 11),
+                ItemOccasionName(1, "My Gala", 12), ItemOccasionName(2, "My Gala", 12),
             )
         )
         coEvery { repo.getItemColorHexes(any()) } returns DataResult.Success(
@@ -219,23 +220,20 @@ class RecommendationViewModelSessionTest {
     }
 
     @Test fun calendarSeasonComesFromTheClockMonth() {
-        val januaryRepo = mockk<RecommendationRepository>()
-        buildViewModel(
-            aiReady = false,
-            clock = FixedAppClock(Instant.parse("2031-01-10T12:00:00Z")),
-            repo = januaryRepo,
-        ).onWeatherConfirmed(weather)
-        coVerify(exactly = 1) { januaryRepo.getCandidates(any(), any(), any(), any()) }
-        coVerify(exactly = 1) { januaryRepo.getCandidates("Winter", any(), any(), any()) }
-
-        val julyRepo = mockk<RecommendationRepository>()
-        buildViewModel(
-            aiReady = false,
-            clock = FixedAppClock(Instant.parse("2031-07-10T12:00:00Z")),
-            repo = julyRepo,
-        ).onWeatherConfirmed(weather)
-        coVerify(exactly = 1) { julyRepo.getCandidates(any(), any(), any(), any()) }
-        coVerify(exactly = 1) { julyRepo.getCandidates("Summer", any(), any(), any()) }
+        fun seasonFor(instant: String): String? {
+            val engine = mockk<OutfitRecommendationEngine>()
+            val captured = slot<EngineInput>()
+            every { engine.recommend(capture(captured), any(), any(), any()) } returns emptyList()
+            buildViewModel(
+                aiReady = false,
+                clock = FixedAppClock(Instant.parse(instant)),
+                repo = mockk<RecommendationRepository>(),
+                engine = engine,
+            ).onWeatherConfirmed(weather)
+            return captured.captured.calendarSeason
+        }
+        assertEquals("Winter", seasonFor("2031-01-10T12:00:00Z"))
+        assertEquals("Summer", seasonFor("2031-07-10T12:00:00Z"))
     }
 
     @Test fun regenerateShowsUnseenComboThenCycles() {
@@ -263,7 +261,7 @@ class RecommendationViewModelSessionTest {
     private fun echoChamberViewModel(withHistory: Boolean): RecommendationViewModel {
         val repo = mockk<RecommendationRepository>()
         val vm = buildViewModel(aiReady = false, repo = repo)
-        coEvery { repo.getCandidates(any(), any(), any(), any()) } returns DataResult.Success(
+        coEvery { repo.getCandidates() } returns DataResult.Success(
             listOf(1L, 2L, 3L).map { candidate(it, "Top") } + listOf(4L, 5L, 6L).map { candidate(it, "Bottom") }
         )
         if (withHistory) {
