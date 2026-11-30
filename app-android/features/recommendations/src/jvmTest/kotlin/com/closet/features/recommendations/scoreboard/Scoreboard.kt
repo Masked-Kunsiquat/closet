@@ -26,9 +26,11 @@ data class CheckRate(val fails: Int, val applicable: Int)
  * Dresses & Jumpsuits).
  *
  * @property hitsAt10 evaluation days on which some top-10 combo's core is a subset of the worn core.
- *   Subset, not equality: the app's core is exactly one Top + one Bottom, or one OnePiece, so a
- *   worn core of a shirt under a sweater plus chinos can never be an engine core, and the rule
- *   counts the engine's shirt + chinos (or sweater + chinos) as a hit. [layeredCoreDays] shows how
+ *   Subset, not equality: the scoreboard counts every Tops item as core, whereas the app's core is
+ *   one Top + one Bottom, or one OnePiece, and the app can suggest a mid-layer over a base top (a
+ *   suggestion of shirt + cardigan + trousers then has three scoreboard core items). A worn core of
+ *   a shirt under a sweater plus chinos can never be an engine core, and the rule counts the
+ *   engine's shirt + chinos (or sweater + chinos) as a hit. [layeredCoreDays] shows how
  *   often that generosity can apply.
  * @property layeredCoreDays evaluation days whose worn core cannot be an engine core: more than one
  *   Top, more than one Bottom, or a OnePiece together with a Top or a Bottom.

@@ -13,7 +13,7 @@ package com.closet.features.recommendations.scoreboard
  */
 object Baseline {
     /**
-     * Recorded 2026-11-30 on engine commit fd1f23b6 (#147, the two-stage engine): the five curated personas, a year each
+     * Recorded 2026-11-30 on engine commit b7005a3b (#147, the two-stage engine): the five curated personas, a year each
      * from 2025-01-06, default taste weights (learned taste paused), neighbour backoff off (#149).
      * Re-record in the PR that intends to move a metric, with before and after numbers.
      */
@@ -35,7 +35,7 @@ object Baseline {
             ),
         ),
         "office-commuter-womenswear" to PersonaResult(
-            persona = "office-commuter-womenswear", evaluatedDays = 71, hitsAt10 = 44,
+            persona = "office-commuter-womenswear", evaluatedDays = 71, hitsAt10 = 42,
             noResultDays = 0, layeredCoreDays = 17, unreachableCoreDays = 0,
             savedShare = 0.30434782608695654,
             checks = mapOf(
@@ -58,7 +58,7 @@ object Baseline {
                 CheckId.COMPLETE to CheckRate(0, 192),
                 CheckId.WARM_ENOUGH to CheckRate(30, 192),
                 CheckId.NOT_TOO_WARM to CheckRate(1, 21),
-                CheckId.RAIN_READY to CheckRate(21, 78),
+                CheckId.RAIN_READY to CheckRate(22, 78),
                 CheckId.FORMALITY to CheckRate(7, 192),
                 CheckId.CLEAN to CheckRate(0, 192),
                 CheckId.NO_DOUBLED_SLOTS to CheckRate(0, 192),
@@ -67,7 +67,7 @@ object Baseline {
             ),
         ),
         "mix-and-matcher-womenswear" to PersonaResult(
-            persona = "mix-and-matcher-womenswear", evaluatedDays = 73, hitsAt10 = 42,
+            persona = "mix-and-matcher-womenswear", evaluatedDays = 73, hitsAt10 = 44,
             noResultDays = 0, layeredCoreDays = 2, unreachableCoreDays = 0,
             savedShare = 0.06896551724137931,
             checks = mapOf(
@@ -83,7 +83,7 @@ object Baseline {
             ),
         ),
         "active-student" to PersonaResult(
-            persona = "active-student", evaluatedDays = 69, hitsAt10 = 50,
+            persona = "active-student", evaluatedDays = 69, hitsAt10 = 53,
             noResultDays = 0, layeredCoreDays = 13, unreachableCoreDays = 7,
             savedShare = 0.25,
             checks = mapOf(
