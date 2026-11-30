@@ -247,7 +247,40 @@ class EngineRequirementsTest {
     // =========================================================================
 
     @Test
-    fun `a scarf is offered only when warmth is needed and never as the general accessory`() {
+    fun `on a warm day a cap can be the general accessory`() {
+        val wardrobe = listOf(
+            top(1, "T-Shirt"),
+            item(2, "Bottom"),
+            item(4, "Accessory", subcategoryName = "Hat/Cap", warmthLevel = WarmthLevel.LIGHT),
+            item(5, "Accessory", subcategoryName = "Watch"),
+        )
+        val input = engineInput(candidates = wardrobe, weather = weather(tempLow = 22.0, tempHigh = 25.0))
+        assertEquals(0.0, planDay(input).warmthNeedClo!!, 1e-9)
+        val warm = assembleAll(input, emptySet())
+        assertTrue(warm.any { r -> r.items.any { it.id == 4L } }, "no cap on a warm day: ${warm.ids()}")
+        warm.forEach { r -> assertTrue(r.items.count { it.outfitRole == "Accessory" } <= 1, "two accessories: ${r.key()}") }
+    }
+
+    @Test
+    fun `under not too warm the general accessory counts its insulation`() {
+        // Need 0, cap 0.45: the light cap (0.25) fits, the warm one (0.75) does not.
+        val input = engineInput(
+            candidates = listOf(
+                top(1, "T-Shirt"),
+                item(2, "Bottom"),
+                item(3, "Accessory", subcategoryName = "Hat/Cap", warmthLevel = WarmthLevel.LIGHT),
+                item(4, "Accessory", subcategoryName = "Scarf", warmthLevel = WarmthLevel.WARM),
+            ),
+            weather = weather(tempLow = 22.0, tempHigh = 25.0),
+        )
+        val results = assembleAll(input, setOf(NOT_TOO_WARM))
+        assertTrue(results.any { r -> r.items.any { it.id == 3L } }, "the light cap: ${results.ids()}")
+        results.forEach { r -> assertFalse(r.items.any { it.id == 4L }, "the warm scarf: ${r.key()}") }
+        assertMeetsAll(results, input, setOf(NOT_TOO_WARM))
+    }
+
+    @Test
+    fun `on a cold day a scarf or hat comes only from the warmth accessory slot`() {
         val wardrobe = listOf(
             top(1, "T-Shirt"),
             item(2, "Bottom"),
@@ -255,10 +288,6 @@ class EngineRequirementsTest {
             item(4, "Accessory", subcategoryName = "Hat/Cap", warmthLevel = WarmthLevel.LIGHT),
             item(5, "Accessory", subcategoryName = "Watch"),
         )
-        val warm = assembleAll(engineInput(candidates = wardrobe, weather = weather(tempLow = 22.0, tempHigh = 25.0)), emptySet())
-        assertTrue(warm.isNotEmpty())
-        warm.forEach { r -> assertTrue(r.items.none(Slots::isWarmthAccessory), "a warmth accessory on a warm day: ${r.key()}") }
-
         val cold = assembleAll(engineInput(candidates = wardrobe, weather = weather(tempLow = 2.0, tempHigh = 6.0)), emptySet())
         assertTrue(cold.any { r -> r.items.any(Slots::isWarmthAccessory) }, "cold results: ${cold.ids()}")
         cold.forEach { r ->

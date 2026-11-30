@@ -49,10 +49,11 @@ import kotlin.random.Random
  * 5. Per-core extension — each picked core goes separately through the optional slots in the
  *    order mid-layer → outerwear → footwear → warmth accessory → accessory, skipping slots with
  *    no candidates. Every slot offers "none" plus its candidates: the mid-layer ([Slots.isMidLayer]
- *    Tops) only over a base top ([Slots.isBaseTop]), and it is not part of the outfit's core (diversity
- *    and exclusion key on the base core); the warmth
- *    accessory ([Slots.isWarmthAccessory]) only when the day needs warmth; the general accessory
- *    never a warmth accessory; under FOOTWEAR the footwear slot has no "none". Before each
+ *    Tops) only over a base top ([Slots.isBaseTop]), and it is not part of the outfit's core
+ *    (diversity and exclusion key on the base core); the warmth accessory
+ *    ([Slots.isWarmthAccessory]) only when the day needs warmth, and then the general accessory
+ *    is never one (otherwise a scarf or hat is an ordinary accessory); under FOOTWEAR the
+ *    footwear slot has no "none". Before each
  *    selection, partials that can no longer meet the kept requirements are dropped (no shoes or
  *    rain gear left to add, insulation that cannot reach the need with the warmest remaining
  *    options, or already over need + [Warmth.NOT_TOO_WARM_MARGIN_CLO]), so every complete outfit
@@ -508,18 +509,18 @@ class OutfitRecommendationEngine private constructor(
                     .deduplicateByColorAndSubcategory()
             }
         // Only slots with options take part, so the last selection (where exclusion applies)
-        // is the last slot that really decides something.
+        // is the last slot that really decides something. A scarf or hat goes in the warmth
+        // accessory slot when the day needs warmth (so never twice); otherwise it is an ordinary
+        // accessory.
         val accessories = byRole[ROLE_ACCESSORY].orEmpty()
         val warmthNeeded = (plan.warmthNeedClo ?: 0.0) > 0.0
+        val (warmthAccessories, otherAccessories) = accessories.partition(Slots::isWarmthAccessory)
         val slots = listOf(
             Slot(SlotKind.MID_LAYER, byRole[ROLE_TOP].orEmpty().filter(Slots::isMidLayer)),
             Slot(SlotKind.OUTERWEAR, byRole[ROLE_OUTERWEAR].orEmpty()),
             Slot(SlotKind.FOOTWEAR, byRole[ROLE_FOOTWEAR].orEmpty(), noneAllowed = Requirement.FOOTWEAR !in kept),
-            Slot(
-                SlotKind.WARMTH_ACCESSORY,
-                if (warmthNeeded) accessories.filter(Slots::isWarmthAccessory) else emptyList(),
-            ),
-            Slot(SlotKind.ACCESSORY, accessories.filterNot(Slots::isWarmthAccessory)),
+            Slot(SlotKind.WARMTH_ACCESSORY, if (warmthNeeded) warmthAccessories else emptyList()),
+            Slot(SlotKind.ACCESSORY, if (warmthNeeded) otherAccessories else accessories),
         ).filter { it.options.isNotEmpty() }
         return Candidates(itemScores, byRole, slots)
     }
