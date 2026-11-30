@@ -290,4 +290,39 @@ class EngineRequirementsTest {
         assertTrue(results.any { r -> r.items.any { it.id == 5L } }, "the coat is not occasion-filtered: ${results.ids()}")
         assertMeetsAll(results, input, setOf(OCCASION))
     }
+
+    // =========================================================================
+    // The mid-layer is not part of the core (diversity and exclusion)
+    // =========================================================================
+
+    private fun coldBaseCoreInput() = engineInput(
+        candidates = listOf(
+            top(1, "Shirt"),
+            top(2, "Sweater", WarmthLevel.MEDIUM),
+            item(3, "Bottom", subcategoryName = "Trousers"),
+        ),
+        weather = weather(tempLow = 5.0, tempHigh = 10.0),
+    )
+
+    @Test
+    fun `a mid-layer does not make a second core for the same shirt and trousers`() {
+        // The cold day needs the sweater: shirt + sweater + trousers has the base core shirt + trousers, and
+        // the sweater as the only top is a different core.
+        val results = engine.recommend(coldBaseCoreInput(), topN = 2, shownPage = false)
+        assertEquals(2, results.size, "results: ${results.ids()}")
+        val cores = results.map { it.core() }
+        assertEquals(setOf(setOf(1L, 3L), setOf(2L, 3L)), cores.toSet(), "results: ${results.ids()}")
+    }
+
+    @Test
+    fun `excluding a layered outfit excludes its base core`() {
+        val results = engine.recommend(coldBaseCoreInput(), topN = 1, exclude = setOf(setOf(1L, 2L, 3L)), shownPage = false)
+        assertEquals(setOf(2L, 3L), results.single().core(), "results: ${results.ids()}")
+    }
+
+    @Test
+    fun `a sweater worn as the only top stays in the core`() {
+        val combo = OutfitCombo(listOf(top(2, "Sweater", WarmthLevel.MEDIUM), item(3, "Bottom", subcategoryName = "Trousers")), 1.0)
+        assertEquals(setOf(2L, 3L), combo.core())
+    }
 }

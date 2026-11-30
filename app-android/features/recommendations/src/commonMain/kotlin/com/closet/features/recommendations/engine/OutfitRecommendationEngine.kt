@@ -49,7 +49,8 @@ import kotlin.random.Random
  * 5. Per-core extension — each picked core goes separately through the optional slots in the
  *    order mid-layer → outerwear → footwear → warmth accessory → accessory, skipping slots with
  *    no candidates. Every slot offers "none" plus its candidates: the mid-layer ([Slots.isMidLayer]
- *    Tops) only over a base top ([Slots.isBaseTop]), and it counts as a core item; the warmth
+ *    Tops) only over a base top ([Slots.isBaseTop]), and it is not part of the outfit's core (diversity
+ *    and exclusion key on the base core); the warmth
  *    accessory ([Slots.isWarmthAccessory]) only when the day needs warmth; the general accessory
  *    never a warmth accessory; under FOOTWEAR the footwear slot has no "none". Before each
  *    selection, partials that can no longer meet the kept requirements are dropped (no shoes or
@@ -89,7 +90,7 @@ import kotlin.random.Random
  *      no temperature); × [RELAXED_PREFERENCE] per relaxed footwear or rain requirement the
  *      outfit does not meet; × [DIRTY_OUTFIT] when any item is not clean.
  * 8. Final pick — [selectTopK] orders all complete outfits; then diversity: take outfits
- *    greedily, skipping any whose core (Top + Bottom with any mid-layer, or OnePiece) is already picked or was in
+ *    greedily, skipping any whose core (Top + Bottom, a mid-layer over a base top not counting, or OnePiece) is already picked or was in
  *    an excluded combo, and fill the remaining slots from the skipped ones in order.
  * 9. Widening — when exclusion leaves fewer than `topN`, [CORE_BEAM] and [BEAM_PER_CORE]
  *    double, up to [MAX_WIDENED_CORE_BEAM] and [MAX_WIDENED_BEAM_PER_CORE].
@@ -681,8 +682,9 @@ class OutfitRecommendationEngine private constructor(
     private fun excludedCores(exclude: Set<Set<Long>>, input: EngineInput): Set<Set<Long>> {
         if (exclude.isEmpty()) return emptySet()
         val roleById: Map<Long, String?> = input.candidates.associate { it.id to it.outfitRole }
+        val itemById: Map<Long, EngineItem> = input.candidates.associateBy { it.id }
         return exclude
-            .map { key -> key.filter { roleById[it] in CORE_ROLES }.toSet() }
+            .map { key -> baseCoreIds(key.mapNotNull { itemById[it] }.filter { it.outfitRole in CORE_ROLES }) }
             .filter { it.isNotEmpty() }
             .toSet()
     }
@@ -941,13 +943,17 @@ class OutfitRecommendationEngine private constructor(
     }
 }
 
-/** The combo's core: its Top (and mid-layer) + Bottom IDs, or its OnePiece ID. Two combos with the same core
- *  differ only in outerwear, footwear or accessories. */
+/** The combo's core: its Top + Bottom IDs, or its OnePiece ID; a mid-layer over a base top is not part of it
+ *  (a sweater worn as the only top is). Two combos with the same core differ only in mid-layer, outerwear,
+ *  footwear or accessories. */
 internal fun OutfitCombo.core(): Set<Long> =
-    items
-        .filter { it.outfitRole in OutfitRecommendationEngine.CORE_ROLES }
-        .map { it.id }
-        .toSet()
+    baseCoreIds(items.filter { it.outfitRole in OutfitRecommendationEngine.CORE_ROLES })
+
+/** The IDs of [coreItems] (core-role items), leaving out a mid-layer when they also hold a base top. */
+internal fun baseCoreIds(coreItems: List<EngineItem>): Set<Long> {
+    val hasBaseTop = coreItems.any(Slots::isBaseTop)
+    return coreItems.filterNot { hasBaseTop && Slots.isMidLayer(it) }.mapTo(HashSet()) { it.id }
+}
 
 /**
  * True when this combo and [other] are different outfits: one of them has at least two items the
