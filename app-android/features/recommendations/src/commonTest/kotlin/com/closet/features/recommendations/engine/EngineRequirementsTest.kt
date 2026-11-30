@@ -1,6 +1,8 @@
 package com.closet.features.recommendations.engine
 
+import com.closet.core.data.dao.ItemLastWorn
 import com.closet.core.data.weather.WarmthLevel
+import kotlinx.datetime.LocalDate
 import com.closet.features.recommendations.engine.Requirement.FOOTWEAR
 import com.closet.features.recommendations.engine.Requirement.NOT_TOO_WARM
 import com.closet.features.recommendations.engine.Requirement.OCCASION
@@ -169,6 +171,74 @@ class EngineRequirementsTest {
             )
         }
         assertMeetsAll(results, input, setOf(NOT_TOO_WARM))
+    }
+
+    @Test
+    fun `favoured sweaters that overshoot with the coat do not crowd out the only feasible outfit`() {
+        // 0 C: need 0.72 and cap 1.17. Each sweater (0.45) is short without the coat and over the
+        // cap with it (1.50), so only shirt + jeans + coat + boots (1.05) fits the window. The
+        // sweaters were last worn 40 days ago (x 1.05), so they outrank "no mid-layer".
+        val input = engineInput(
+            candidates = listOf(
+                top(1, "Shirt"),
+                item(2, "Bottom", subcategoryName = "Jeans"),
+                item(7, "Outerwear", subcategoryName = "Coat", warmthLevel = WarmthLevel.HEAVY),
+                item(8, "Footwear", subcategoryName = "Boots"),
+            ) + (3L..6L).map { top(it, "Sweater", WarmthLevel.MEDIUM) },
+            weather = weather(tempLow = 0.0, tempHigh = 4.0),
+            lastWornDates = (3L..6L).associateWith { ItemLastWorn(it, "2026-02-19") },
+            today = LocalDate(2026, 3, 31),
+        )
+        val kept = setOf(WARMTH, NOT_TOO_WARM, FOOTWEAR)
+        val results = assembleAll(input, kept)
+        assertEquals(listOf(setOf(1L, 2L, 7L, 8L)), results.ids())
+        assertMeetsAll(results, input, kept)
+    }
+
+    @Test
+    fun `warmth and not too warm kept together`() {
+        val input = engineInput(
+            candidates = listOf(
+                top(1, "T-Shirt"),
+                top(2, "Shirt"),
+                top(3, "Sweater", WarmthLevel.MEDIUM),
+                top(4, "Hoodie", WarmthLevel.WARM),
+                item(5, "Bottom", subcategoryName = "Jeans"),
+                item(6, "Outerwear", subcategoryName = "Jacket", warmthLevel = WarmthLevel.LIGHT),
+                item(7, "Outerwear", subcategoryName = "Coat", warmthLevel = WarmthLevel.HEAVY),
+                item(8, "Footwear", subcategoryName = "Boots", warmthLevel = WarmthLevel.LIGHT),
+                item(9, "Accessory", subcategoryName = "Scarf", warmthLevel = WarmthLevel.LIGHT),
+            ),
+            weather = weather(tempLow = 5.0, tempHigh = 9.0),
+        )
+        val need = planDay(input).warmthNeedClo!!
+        val kept = setOf(WARMTH, NOT_TOO_WARM)
+        val results = assembleAll(input, kept)
+        assertTrue(results.isNotEmpty())
+        results.forEach { r ->
+            val clo = Warmth.outfitClo(r.items)
+            assertTrue(clo >= need - 1e-9 && clo <= need + Warmth.NOT_TOO_WARM_MARGIN_CLO + 1e-9, "${r.key()} at $clo")
+        }
+        assertMeetsAll(results, input, kept)
+    }
+
+    @Test
+    fun `rain gear can come from the footwear after a plain jacket`() {
+        val input = engineInput(
+            candidates = listOf(
+                top(1, "T-Shirt"),
+                item(2, "Bottom"),
+                item(3, "Outerwear", subcategoryName = "Blazer", warmthLevel = WarmthLevel.LIGHT),
+                item(4, "Footwear", subcategoryName = "Rain Boots", rainReady = true),
+                item(5, "Footwear", subcategoryName = "Sneakers"),
+            ),
+            weather = weather(tempLow = 12.0, tempHigh = 15.0, isRaining = true),
+        )
+        val results = assembleAll(input, setOf(RAIN))
+        assertTrue(results.isNotEmpty())
+        results.forEach { r -> assertTrue(r.items.any { it.id == 4L }, "no rain boots: ${r.key()}") }
+        assertTrue(results.any { r -> r.items.any { it.id == 3L } }, "the jacket partial survives: ${results.ids()}")
+        assertMeetsAll(results, input, setOf(RAIN))
     }
 
     // =========================================================================

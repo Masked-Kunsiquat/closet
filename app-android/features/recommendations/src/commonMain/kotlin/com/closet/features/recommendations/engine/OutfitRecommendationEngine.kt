@@ -3,9 +3,12 @@ package com.closet.features.recommendations.engine
 import com.closet.core.data.weather.WarmthLevel
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.daysUntil
+import kotlin.math.ceil
 import kotlin.math.exp
+import kotlin.math.floor
 import kotlin.math.ln
 import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.random.Random
 
 /**
@@ -120,7 +123,9 @@ class OutfitRecommendationEngine private constructor(
         /** Applied to an outfit with any item that is not clean (only reachable with the wash included). */
         internal const val DIRTY_OUTFIT = 0.80
         /** Tolerance for clo sums against the need (sums of decimal clo values are inexact). */
-        private const val CLO_EPSILON = 1e-9
+        private const val CLO_EPSILON = 1e-6
+        /** The completion of no slots: adds nothing ([Completions]). */
+        private val NO_COMPLETION = intArrayOf(0)
         /** The slots whose items add insulation; the warmth fit waits until all are decided. */
         private val WARMTH_SLOTS = setOf(SlotKind.MID_LAYER, SlotKind.OUTERWEAR, SlotKind.WARMTH_ACCESSORY)
         /** A season tag that matches every calendar season. */
@@ -346,9 +351,10 @@ class OutfitRecommendationEngine private constructor(
         //    selection, so it never takes a beam place.
         val excludeCores = slots.isEmpty() && exclude.isNotEmpty()
         val cores = mutableListOf<Scored>()
+        val completions = Completions(slots)
         fun addCore(items: List<EngineItem>) {
             if (excludeCores && items.idSet() in exclude) return
-            if (!feasible(items, plan, kept, slots)) return
+            if (!feasible(items, plan, kept, completions.from(0, items))) return
             cores.add(Scored(items, score(items, slots)))
         }
         for (top in byRole[ROLE_TOP].orEmpty()) {
@@ -376,7 +382,7 @@ class OutfitRecommendationEngine private constructor(
                     for (option in slot.optionsFor(partial.items)) {
                         val items = if (option == null) partial.items else partial.items + option
                         if (isLast && exclude.isNotEmpty() && items.idSet() in exclude) continue
-                        if (!feasible(items, plan, kept, remaining)) continue
+                        if (!feasible(items, plan, kept, completions.from(index + 1, items))) continue
                         extended.add(Scored(items, score(items, remaining)))
                     }
                 }
@@ -403,36 +409,89 @@ class OutfitRecommendationEngine private constructor(
      * outfit [assemble] returns does; internal so tests can assert it.
      */
     internal fun meetsAll(items: List<EngineItem>, plan: DayPlan, kept: Set<Requirement>): Boolean =
-        feasible(items, plan, kept, remaining = emptyList())
+        feasible(items, plan, kept, NO_COMPLETION)
 
     /**
-     * True when the (partial) outfit [items] can still meet every requirement in [kept] once the
-     * [remaining] slots are decided: shoes and rain gear can still come from a remaining slot that
-     * offers them, and the insulation can still reach the need with the warmest option of each
-     * remaining slot (the mid-layer only over a base top). Insulation only grows as slots are
-     * filled, so an outfit already too warm stays too warm.
+     * True when the (partial) outfit [items] can still be completed to meet every requirement in
+     * [kept]: its items pass the item-level checks ([allowedToday]), and one of the reachable
+     * [completions] of its remaining slots (see [Completions]) jointly lands its insulation in the
+     * kept window (at least the need under WARMTH, at most need + [Warmth.NOT_TOO_WARM_MARGIN_CLO]
+     * under NOT_TOO_WARM) and adds the rain gear and shoes it still lacks under RAIN and FOOTWEAR.
+     * The check is exact, since one completion must satisfy every bound at once.
      */
     private fun feasible(
         items: List<EngineItem>,
         plan: DayPlan,
         kept: Set<Requirement>,
-        remaining: List<Slot>,
+        completions: IntArray,
     ): Boolean {
         if (kept.isEmpty()) return true
-        val clo = Warmth.outfitClo(items)
+        if (items.any { !allowedToday(it, plan, kept) }) return false
+        var own = 0
+        for (item in items) own = Completions.combine(own, Completions.code(item))
         val need = plan.warmthNeedClo
-        return kept.all { requirement ->
-            when (requirement) {
-                Requirement.OCCASION, Requirement.NOT_TOO_WARM ->
-                    items.all { allowedToday(it, plan, setOf(requirement)) } &&
-                        (requirement == Requirement.OCCASION || need == null ||
-                            clo <= need + Warmth.NOT_TOO_WARM_MARGIN_CLO + CLO_EPSILON)
-                Requirement.FOOTWEAR ->
-                    items.any { it.outfitRole == ROLE_FOOTWEAR } || remaining.any { it.kind == SlotKind.FOOTWEAR }
-                Requirement.WARMTH -> need == null ||
-                    clo + remaining.sumOf { if (it.availableTo(items)) it.maxClo else 0.0 } >= need - CLO_EPSILON
-                Requirement.RAIN -> items.any { it.isRainGear() } || remaining.any { it.offersRainGear }
+        val minClo = if (Requirement.WARMTH in kept && need != null) {
+            ceil(need * 100 - CLO_EPSILON).toInt()
+        } else {
+            Int.MIN_VALUE
+        }
+        val maxClo = if (Requirement.NOT_TOO_WARM in kept && need != null) {
+            floor((need + Warmth.NOT_TOO_WARM_MARGIN_CLO) * 100 + CLO_EPSILON).toInt()
+        } else {
+            Int.MAX_VALUE
+        }
+        val needsRain = Requirement.RAIN in kept && own and Completions.RAIN_BIT == 0
+        val needsShoes = Requirement.FOOTWEAR in kept && own and Completions.SHOES_BIT == 0
+        val ownClo = Completions.clo(own)
+        return completions.any { completion ->
+            (ownClo + Completions.clo(completion)) in minClo..maxClo &&
+                (!needsRain || completion and Completions.RAIN_BIT != 0) &&
+                (!needsShoes || completion and Completions.SHOES_BIT != 0)
+        }
+    }
+
+    /**
+     * The reachable completions of every suffix of [slots]: each completion is what filling the
+     * slots from some index on can add — its insulation in hundredths of a clo (clo levels are
+     * discrete, so this is exact), whether it adds rain gear, and whether it adds shoes — packed
+     * into an Int ([code]). Each slot contributes "none" (when allowed) or one of its options.
+     * The mid-layer slot comes in two variants, since it is offered only over a base top.
+     */
+    private class Completions(private val slots: List<Slot>) {
+        private val withMidLayer = suffixes(includeMidLayer = true)
+        private val withoutMidLayer = suffixes(includeMidLayer = false)
+
+        /** The completions of the slots from [from] on, for the (partial) outfit [items]. */
+        fun from(from: Int, items: List<EngineItem>): IntArray =
+            if (slots.getOrNull(from)?.availableTo(items) != false) withMidLayer[from] else withoutMidLayer[from]
+
+        private fun suffixes(includeMidLayer: Boolean): List<IntArray> {
+            val result = arrayOfNulls<IntArray>(slots.size + 1)
+            result[slots.size] = NO_COMPLETION
+            for (i in slots.indices.reversed()) {
+                val slot = slots[i]
+                val contributions = HashSet<Int>()
+                if (slot.noneAllowed || (slot.kind == SlotKind.MID_LAYER && !includeMidLayer)) contributions += 0
+                if (slot.kind != SlotKind.MID_LAYER || includeMidLayer) slot.options.mapTo(contributions, ::code)
+                val reachable = HashSet<Int>()
+                for (rest in result[i + 1]!!) for (c in contributions) reachable += combine(rest, c)
+                result[i] = reachable.toIntArray()
             }
+            return result.map { it!! }
+        }
+
+        companion object {
+            const val SHOES_BIT = 1
+            const val RAIN_BIT = 2
+
+            fun code(item: EngineItem): Int =
+                ((Warmth.clo(item.warmthLevel) * 100).roundToInt() shl 2) or
+                    (if (item.isRainGear()) RAIN_BIT else 0) or
+                    (if (item.outfitRole == ROLE_FOOTWEAR) SHOES_BIT else 0)
+
+            fun combine(a: Int, b: Int): Int = ((clo(a) + clo(b)) shl 2) or ((a or b) and 3)
+
+            fun clo(code: Int): Int = code shr 2
         }
     }
 
@@ -461,9 +520,6 @@ class OutfitRecommendationEngine private constructor(
      * or one candidate; the mid-layer is offered only over a base top, never as the core top.
      */
     private class Slot(val kind: SlotKind, val options: List<EngineItem>, val noneAllowed: Boolean = true) {
-        val maxClo: Double = options.maxOfOrNull { Warmth.clo(it.warmthLevel) } ?: 0.0
-        val offersRainGear: Boolean = options.any { it.isRainGear() }
-
         fun availableTo(items: List<EngineItem>): Boolean =
             kind != SlotKind.MID_LAYER || items.any(Slots::isBaseTop)
 
