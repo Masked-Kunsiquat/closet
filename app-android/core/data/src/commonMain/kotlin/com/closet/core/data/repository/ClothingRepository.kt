@@ -13,12 +13,7 @@ import com.closet.core.data.util.AppError
 import com.closet.core.data.util.DataResult
 import com.closet.core.data.util.isConstraintViolation
 import com.closet.core.data.util.ItemVectorizer
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.IO
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.launch
 import co.touchlab.kermit.Logger
 import kotlinx.coroutines.CancellationException
 
@@ -34,9 +29,6 @@ class ClothingRepository(
 ) {
     private val converters = Converters()
 
-    // Singleton scope for fire-and-forget work (e.g. vectorization after insert/update).
-    // SupervisorJob ensures one failed launch doesn't cancel the others.
-    private val repositoryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /**
      * Retrieves all clothing items as a stream.
@@ -147,7 +139,7 @@ class ClothingRepository(
         colors: List<TaggedColor>
     ): DataResult<Long> {
         val result = insertItem(item, colors)
-        if (result is DataResult.Success) repositoryScope.launch { vectorizeItem(result.data) }
+        if (result is DataResult.Success) vectorizeItem(result.data)
         return result
     }
 
@@ -172,7 +164,7 @@ class ClothingRepository(
             clothingDao.updateItemPatterns(id, patternIds)
             id
         }
-        if (result is DataResult.Success) repositoryScope.launch { vectorizeItem(result.data) }
+        if (result is DataResult.Success) vectorizeItem(result.data)
         return result
     }
 
@@ -212,7 +204,7 @@ class ClothingRepository(
             DataResult.Error(AppError.DatabaseError.NotFound())
         } else {
             result
-        }.also { if (it is DataResult.Success) repositoryScope.launch { vectorizeItem(item.id) } }
+        }.also { if (it is DataResult.Success) vectorizeItem(item.id) }
     }
 
     /**
@@ -249,7 +241,7 @@ class ClothingRepository(
         colors: List<TaggedColor>
     ): DataResult<Int> {
         val result = updateItem(item, colors)
-        if (result is DataResult.Success) repositoryScope.launch { vectorizeItem(item.id) }
+        if (result is DataResult.Success) vectorizeItem(item.id)
         return result
     }
 
@@ -457,8 +449,13 @@ class ClothingRepository(
     /**
      * Fetches the full [ClothingItemDetail] for [id] and writes its prose description
      * to [com.closet.core.data.dao.ClothingDao.updateSemanticDescription].
-     * Failures are logged and swallowed — vectorization is best-effort and must never
-     * block or roll back the main save operation.
+     * Failures are logged and swallowed: vectorization is best-effort and never fails or rolls
+     * back the save that called it.
+     *
+     * Callers await it, so the save returns only after the description is written. It used to
+     * run fire-and-forget on a repository-owned scope, and a write still running when the
+     * database closed (tests, the demo-backup tool, a backup restore) corrupted the bundled
+     * SQLite heap (#140).
      */
     private suspend fun vectorizeItem(id: Long) {
         try {
