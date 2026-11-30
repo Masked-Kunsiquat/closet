@@ -58,10 +58,11 @@ object Warmth {
      * clothing model) has a cold-side slope of about 0.036 clo per C, measured indoors; it
      * checks the shape and is not the source.
      */
-    fun need(lowC: Double, windy: Boolean): Double {
-        val effective = lowC - if (windy) WIND_CHILL_C else 0.0
-        return maxOf(0.0, 0.04 * (18.0 - effective))
-    }
+    fun need(lowC: Double, windy: Boolean): Double =
+        maxOf(0.0, 0.04 * (18.0 - effectiveLowC(lowC, windy)))
+
+    /** The low as it feels: [lowC] minus [WIND_CHILL_C] when windy. */
+    fun effectiveLowC(lowC: Double, windy: Boolean): Double = lowC - if (windy) WIND_CHILL_C else 0.0
 
     /**
      * The need for a day with [weather]: [need] at its low (falling back to the high), windy when
@@ -119,11 +120,10 @@ fun planDay(input: EngineInput): DayPlan {
     }
 
     val need = Warmth.need(weather)
-    if (weather != null && lowC != null && need != null) {
+    if (weather != null && lowC != null) {
         active += Requirement.NOT_TOO_WARM
-        if (need > 0.0 && ownedWarmthBound(owned) >= need) active += Requirement.WARMTH
-        val effectiveLow = lowC - if (weather.isWindy) Warmth.WIND_CHILL_C else 0.0
-        if (weather.isRaining && effectiveLow < Warmth.RAIN_BELOW_LOW_C &&
+        if (need != null && need > 0.0 && ownedWarmthBound(owned) >= need) active += Requirement.WARMTH
+        if (weather.isRaining && Warmth.effectiveLowC(lowC, weather.isWindy) < Warmth.RAIN_BELOW_LOW_C &&
             owned.any { it.rainReady && (it.outfitRole == "Outerwear" || it.outfitRole == "Footwear") }
         ) {
             active += Requirement.RAIN

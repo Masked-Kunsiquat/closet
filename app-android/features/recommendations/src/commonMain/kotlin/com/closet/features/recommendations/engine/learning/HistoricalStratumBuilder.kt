@@ -71,7 +71,8 @@ internal object HistoricalStratumBuilder {
     /**
      * Builds the chronological list of [ChoiceStratum] from [items] and [logs].
      *
-     * @param items          All active candidate clothing items in the wardrobe.
+     * @param items          All active candidate clothing items in the wardrobe. Their wash status is
+     *                       today's, not the log date's, so strata score every item as clean.
      * @param logs           Historical wear logs (in any order; sorted internally by `(date, logId)`).
      * @param createdDates   Optional map from item ID to its `createdAt` calendar date.
      *                       An item is considered available on date $d$ if
@@ -91,8 +92,11 @@ internal object HistoricalStratumBuilder {
     ): List<ChoiceStratum> {
         if (items.isEmpty() || logs.isEmpty()) return emptyList()
 
+        // Today's wash status says nothing about a past day, so the dirty term must not reach a
+        // stratum's baseline offsets.
+        val pool = items.map { if (it.isClean) it else it.copy(isClean = true) }
         val sortedLogs = logs.sortedWith(compareBy<HistoricalWearLog> { it.date }.thenBy { it.logId })
-        val itemById = items.associateBy { it.id }
+        val itemById = pool.associateBy { it.id }
 
         // Compute effective availability date per item: min(createdDate, firstWornDate).
         val firstWornDate = HashMap<Long, LocalDate>()
@@ -104,7 +108,7 @@ internal object HistoricalStratumBuilder {
                 }
             }
         }
-        val effectiveStartDate: Map<Long, LocalDate> = items.associate { item ->
+        val effectiveStartDate: Map<Long, LocalDate> = pool.associate { item ->
             val created = createdDates[item.id]
             val firstWorn = firstWornDate[item.id]
             val effective = when {
@@ -132,7 +136,7 @@ internal object HistoricalStratumBuilder {
                 continue
             }
 
-            val availableItems = items.filter { item ->
+            val availableItems = pool.filter { item ->
                 (effectiveStartDate[item.id] ?: LocalDate(1970, 1, 1)) <= date
             }
             if (availableItems.isEmpty()) {

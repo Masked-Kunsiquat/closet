@@ -5,6 +5,7 @@ import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -97,14 +98,20 @@ class DayPlanTest {
     @Test
     fun `wind chills the low for rain and warmth`() {
         // A 21 C low is warm rain on a calm day, but wind makes it an effective 18 C.
-        val plan = planDay(
+        val rain = planDay(
             engineInput(
                 candidates = listOf(boot(1, rainReady = true)),
                 weather = weather(tempLow = 21.0, tempHigh = 25.0, isRaining = true, isWindy = true),
             ),
         )
-        assertContains(plan.active, Requirement.RAIN)
-        assertEquals(Warmth.need(21.0, true), assertNotNull(plan.warmthNeedClo), 1e-9)
+        assertContains(rain.active, Requirement.RAIN)
+
+        // A 5 C windy low needs the warmth of an effective 2 C: 0.64 clo, not the calm 0.52.
+        val cold = planDay(engineInput(weather = weather(tempLow = 5.0, tempHigh = 9.0, isWindy = true)))
+        val need = assertNotNull(cold.warmthNeedClo)
+        assertEquals(Warmth.need(5.0, true), need, 1e-9)
+        assertEquals(0.64, need, 1e-9)
+        assertNotEquals(Warmth.need(5.0, false), need)
     }
 
     @Test

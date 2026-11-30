@@ -240,6 +240,24 @@ class HistoricalStratumBuilderTest {
     }
 
     @Test
+    fun `an item dirty today does not change a stratum`() {
+        val items = richWardrobe(tops = 6, bottoms = 6, shoes = 3, outerwear = 2, accessories = 3)
+        val logs = mixedLogs()
+        val worn = logs.flatMap { it.itemIds }.toSet()
+        val dirtyToday = items.map { if (it.id in worn) it.copy(isClean = false) else it }
+        assertTrue(dirtyToday.any { !it.isClean })
+
+        val clean = HistoricalStratumBuilder.buildStrata(items, logs)
+        val dirty = HistoricalStratumBuilder.buildStrata(dirtyToday, logs)
+        assertEquals(clean.size, dirty.size)
+        for ((c, d) in clean.zip(dirty)) {
+            assertEquals(c.chosenBaselineOffset, d.chosenBaselineOffset, "log ${c.logId} chosen offset")
+            assertContentEquals(c.controlBaselineOffsets, d.controlBaselineOffsets, "log ${c.logId} control offsets")
+            assertContentEquals(c.chosenFeatures, d.chosenFeatures, "log ${c.logId} chosen features")
+        }
+    }
+
+    @Test
     fun `controls are not rule ranked`() {
         // Cores only, and one log per build, so every item score is 1.0 and a control's default
         // score is exp of its offset plus its default-weighted features.

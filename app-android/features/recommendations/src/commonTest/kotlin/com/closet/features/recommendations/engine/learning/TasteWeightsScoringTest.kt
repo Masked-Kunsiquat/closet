@@ -185,7 +185,8 @@ class TasteWeightsScoringTest {
         )
         val items = listOf(top, bottom)
         val itemScores = mapOf(1L to 0.9, 2L to 0.7)
-        // A cold day, short of warmth, with both relaxed preferences unmet: every stage 2 term is live.
+        // A cold day, short of warmth, with both relaxed preferences unmet: the warmth fit and the
+        // relaxed terms are live (the dirty term is not a feature, and both items are clean).
         val context = StageTwoContext(Warmth.need(-2.0, false), relaxedFootwearPreferred = true, relaxedRainPreferred = true)
 
         val legacyScore = engine.scoreCombo(
