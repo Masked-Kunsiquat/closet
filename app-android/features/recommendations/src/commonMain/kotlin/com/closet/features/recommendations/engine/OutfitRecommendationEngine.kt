@@ -3,12 +3,9 @@ package com.closet.features.recommendations.engine
 import com.closet.core.data.weather.WarmthLevel
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.daysUntil
-import kotlin.math.ceil
 import kotlin.math.exp
-import kotlin.math.floor
 import kotlin.math.ln
 import kotlin.math.pow
-import kotlin.math.roundToInt
 import kotlin.random.Random
 
 /**
@@ -41,7 +38,7 @@ import kotlin.random.Random
  *    Weather is not an item score: it is the day's warmth need, judged per outfit (step 7).
  * 3. Candidates — group by outfit role, order each role by item score (items already shown
  *    this session after unshown ones) and drop near-identical items: one per (color +
- *    subcategory) within a role. There is no per-role cap.
+ *    subcategory + warmth + rain-readiness) within a role. There is no per-role cap.
  * 4. Cores — every Top × Bottom pair and every OnePiece, each scored with the outfit formula
  *    (step 7) on its own items, without the situational terms still undecided (below). Cores
  *    that cannot meet the kept requirements whatever the slots add are dropped, then
@@ -60,8 +57,9 @@ import kotlin.random.Random
  *    [Warmth.NOT_TOO_WARM_MARGIN_CLO]), so every complete outfit meets every kept requirement
  *    ([meetsAll]). Each partial is scored with the outfit formula on the items chosen so far,
  *    and [selectTopK] keeps [BEAM_PER_CORE] partials per core after each slot. The warmth fit
- *    applies once every warmth slot (mid-layer, outerwear, warmth accessory) is decided, each
- *    relaxed term once its slots are, so a complete outfit gets exactly the full formula.
+ *    applies once every remaining slot whose options can add insulation (shoes and accessories
+ *    included) is decided, each relaxed term once its slots are, so a complete outfit gets exactly
+ *    the full formula.
  *    Holding the beam per core keeps one dominant core from crowding the others out.
  * 6. Exclusion inside the search — at the last non-empty slot (or on the cores themselves
  *    when there is no optional slot), outfits whose [key] is in `exclude` (already shown this
@@ -132,12 +130,8 @@ class OutfitRecommendationEngine private constructor(
         internal const val RELAXED_PREFERENCE = 0.85
         /** Applied to an outfit with any item that is not clean (only reachable with the wash included). */
         internal const val DIRTY_OUTFIT = 0.80
-        /** Tolerance for clo sums against the need (sums of decimal clo values are inexact). */
-        private const val CLO_EPSILON = 1e-6
         /** The completion of no slots: adds nothing ([Completions]). */
         private val NO_COMPLETION = intArrayOf(0)
-        /** The slots whose items add insulation; the warmth fit waits until all are decided. */
-        private val WARMTH_SLOTS = setOf(SlotKind.MID_LAYER, SlotKind.OUTERWEAR, SlotKind.WARMTH_ACCESSORY)
         /** A season tag that matches every calendar season. */
         private const val ALL_SEASON = "All Season"
 
@@ -399,11 +393,12 @@ class OutfitRecommendationEngine private constructor(
         val slots = candidates.slots
 
         // Stage 2's context applies term by term once the slots it reads are decided, so a
-        // partial is not judged short of a layer still to come: the warmth fit once every warmth
-        // slot (mid-layer, outerwear, warmth accessory) is decided, each relaxed term once its
-        // slots are. A complete outfit is scored with exactly `context`.
-        fun contextFor(remaining: List<Slot>): StageTwoContext = StageTwoContext(
-            warmthNeedClo = if (remaining.none { it.kind in WARMTH_SLOTS }) context.warmthNeedClo else null,
+        // partial is not judged short of insulation still to come: the warmth fit once every
+        // remaining slot that could add insulation to the partial is decided (shoes and the
+        // general accessory included; a slot whose options all add 0 clo does not wait), each
+        // relaxed term once its slots are. A complete outfit is scored with exactly `context`.
+        fun contextFor(items: List<EngineItem>, remaining: List<Slot>): StageTwoContext = StageTwoContext(
+            warmthNeedClo = if (remaining.none { it.canAddInsulationTo(items) }) context.warmthNeedClo else null,
             relaxedFootwearPreferred = context.relaxedFootwearPreferred &&
                 remaining.none { it.kind == SlotKind.FOOTWEAR },
             relaxedRainPreferred = context.relaxedRainPreferred &&
@@ -412,7 +407,7 @@ class OutfitRecommendationEngine private constructor(
         val score = { items: List<EngineItem>, remaining: List<Slot> ->
             scoreCombo(
                 items, itemScores,
-                context = contextFor(remaining),
+                context = contextFor(items, remaining),
                 coWear = input.coWear,
                 itemNeighbors = input.itemNeighbors,
                 subcategoryCoWear = input.subcategoryCoWear,
@@ -580,12 +575,12 @@ class OutfitRecommendationEngine private constructor(
         for (item in items) own = Completions.combine(own, Completions.code(item))
         val need = plan.warmthNeedClo
         val minClo = if (Requirement.WARMTH in kept && need != null) {
-            ceil(need * 100 - CLO_EPSILON).toInt()
+            Warmth.needCentiClo(need)
         } else {
             Int.MIN_VALUE
         }
         val maxClo = if (Requirement.NOT_TOO_WARM in kept && need != null) {
-            floor((need + Warmth.NOT_TOO_WARM_MARGIN_CLO) * 100 + CLO_EPSILON).toInt()
+            Warmth.maxCentiClo(need)
         } else {
             Int.MAX_VALUE
         }
@@ -641,7 +636,7 @@ class OutfitRecommendationEngine private constructor(
             const val RAIN_BIT = 2
 
             fun code(item: EngineItem): Int =
-                ((Warmth.clo(item.warmthLevel) * 100).roundToInt() shl 2) or
+                (Warmth.centiClo(item.warmthLevel) shl 2) or
                     (if (item.isRainGear()) RAIN_BIT else 0) or
                     (if (item.outfitRole == ROLE_FOOTWEAR) SHOES_BIT else 0)
 
@@ -684,6 +679,10 @@ class OutfitRecommendationEngine private constructor(
      * or one candidate; the mid-layer is offered only over a base top, never as the core top.
      */
     private class Slot(val kind: SlotKind, val options: List<EngineItem>, val noneAllowed: Boolean = true) {
+        /** True when some option of this slot is open to [items] and adds insulation. */
+        fun canAddInsulationTo(items: List<EngineItem>): Boolean =
+            availableTo(items) && options.any { Warmth.centiClo(it.warmthLevel) > 0 }
+
         fun availableTo(items: List<EngineItem>): Boolean =
             kind != SlotKind.MID_LAYER || items.any(Slots::isBaseTop)
 
@@ -795,7 +794,7 @@ class OutfitRecommendationEngine private constructor(
 
     /**
      * Within a list of candidates for the same role slot, remove items that share
-     * the same [colorDedupKey] (colour names + subcategoryId). Keeps the first occurrence
+     * the same [colorDedupKey] (colour names + subcategoryId + warmth + rain-readiness). Keeps the first occurrence
      * (highest-ranked after sorting by score).
      *
      * Colour names, not families: harmony reads each item's colour, so Navy and Royal Blue

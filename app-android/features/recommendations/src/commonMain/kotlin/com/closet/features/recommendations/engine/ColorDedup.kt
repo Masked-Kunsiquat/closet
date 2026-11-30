@@ -13,7 +13,10 @@ package com.closet.features.recommendations.engine
  * 2. No hexes but [EngineItem.colorFamilies] non-empty: the sorted families.
  * 3. Neither: unique to the item, so it never collapses.
  *
- * The subcategory is always part of the key.
+ * The subcategory is always part of the key, and so are the effective [EngineItem.warmthLevel] and
+ * [EngineItem.rainReady]: items that look alike but differ in warmth or rain-readiness are not
+ * near-identical for the day's requirements, so each keeps a representative (otherwise a rain-ready
+ * boot sorted behind its plain twin could be the only rain gear and be dropped).
  */
 internal fun EngineItem.colorDedupKey(): String {
     val color = when {
@@ -22,5 +25,5 @@ internal fun EngineItem.colorDedupKey(): String {
         colorFamilies.isNotEmpty() -> "f:" + colorFamilies.sorted().joinToString(",")
         else -> return "no-color-$id"
     }
-    return "$color::$subcategoryId"
+    return "$color::$subcategoryId::$warmthLevel::$rainReady"
 }

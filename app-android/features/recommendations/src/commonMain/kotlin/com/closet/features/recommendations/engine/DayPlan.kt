@@ -1,6 +1,9 @@
 package com.closet.features.recommendations.engine
 
 import com.closet.core.data.weather.WarmthLevel
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.roundToInt
 
 /**
  * A requirement the day places on an outfit. Declared in priority order, most important first;
@@ -73,6 +76,25 @@ object Warmth {
         return need(lowC, weather.isWindy)
     }
 
+    /**
+     * Insulation in whole hundredths of a clo. Every comparison of insulation against the need
+     * (the planner's owned bound, assembly's feasibility window) is made in this unit, so the two
+     * always agree; clo levels are discrete, so it is exact for items.
+     */
+    fun centiClo(level: WarmthLevel): Int = (clo(level) * 100).roundToInt()
+
+    /** The least insulation (centi-clo) that meets [need]; sums of decimal clo values are inexact. */
+    fun needCentiClo(need: Double): Int = ceil(need * 100 - CLO_EPSILON).toInt()
+
+    /** The most insulation (centi-clo) that is not too warm for [need]: need + [NOT_TOO_WARM_MARGIN_CLO]. */
+    fun maxCentiClo(need: Double): Int = floor((need + NOT_TOO_WARM_MARGIN_CLO) * 100 + CLO_EPSILON).toInt()
+
+    /** True when [centiClo] of insulation meets [need] (clo), compared in centi-clo ([needCentiClo]). */
+    fun reachesNeed(centiClo: Int, need: Double): Boolean = centiClo >= needCentiClo(need)
+
+    /** Tolerance for clo values against the need before rounding to centi-clo. */
+    private const val CLO_EPSILON = 1e-6
+
     /** Spare insulation (clo) over the need before an outfit counts as too warm. */
     const val NOT_TOO_WARM_MARGIN_CLO = 0.45
 
@@ -142,7 +164,7 @@ fun planDay(input: EngineInput): DayPlan {
     if (weather != null && lowC != null) {
         active += Requirement.NOT_TOO_WARM
         val coolAfternoon = highC == null || highC < Warmth.WARMTH_REQUIRED_BELOW_HIGH_C
-        if (need != null && need > 0.0 && coolAfternoon && ownedWarmthBound(owned) >= need) {
+        if (need != null && need > 0.0 && coolAfternoon && Warmth.reachesNeed(ownedWarmthBound(owned, lowC), need)) {
             active += Requirement.WARMTH
         }
         if (weather.isRaining && Warmth.effectiveLowC(lowC, weather.isWindy) < Warmth.RAIN_BELOW_LOW_C &&
@@ -157,12 +179,36 @@ fun planDay(input: EngineInput): DayPlan {
 /** The day's low, falling back to the high; null when neither is known. */
 private fun EngineWeather.dayLowC(): Double? = tempLowC ?: tempHighC
 
-/** The most insulation the owned items can give: the best of each slot, summed over the slots. */
-private fun ownedWarmthBound(owned: List<EngineItem>): Double {
-    fun best(pick: (EngineItem) -> Boolean) =
-        owned.filter(pick).maxOfOrNull { Warmth.clo(it.warmthLevel) } ?: 0.0
-    return best { it.outfitRole == "Top" && !Slots.isMidLayer(it) } +
-        best(Slots::isMidLayer) +
-        best { it.outfitRole == "Outerwear" } +
-        best(Slots::isWarmthAccessory)
+/**
+ * The most insulation (centi-clo, [Warmth.centiClo]) an outfit of owned items can reach, built by
+ * the same core and slot rules as assembly: the better of the best Top + Bottom core (the warmest
+ * top, or the warmest base top under the warmest mid-layer when a base top is owned, plus the
+ * warmest bottom) and the warmest OnePiece, plus the warmest outerwear, shoes, warmth accessory and
+ * other accessory (the day needs warmth whenever this is asked, so a scarf or hat fills only the
+ * warmth accessory slot). A role nobody owns adds nothing, and a Top + Bottom core needs both.
+ *
+ * Owned means clean or dirty (spec resolution 2). Only the filters that hold whatever is kept apply:
+ * no open shoes when the low is below [Warmth.OPEN_FOOTWEAR_EXCLUDED_BELOW_LOW_C]. Heavy items
+ * count, since they are excluded only while NOT_TOO_WARM is kept.
+ */
+internal fun ownedWarmthBound(owned: List<EngineItem>, lowC: Double?): Int {
+    val coldLow = lowC != null && lowC < Warmth.OPEN_FOOTWEAR_EXCLUDED_BELOW_LOW_C
+    val usable = owned.filterNot { coldLow && Slots.isOpenFootwear(it) }
+    fun best(pick: (EngineItem) -> Boolean): Int? =
+        usable.filter(pick).maxOfOrNull { Warmth.centiClo(it.warmthLevel) }
+
+    val anyTop = best { it.outfitRole == "Top" }
+    val baseTop = best(Slots::isBaseTop)
+    val midLayer = best(Slots::isMidLayer)
+    val layeredTop = if (baseTop != null) baseTop + (midLayer ?: 0) else null
+    val top = listOfNotNull(anyTop, layeredTop).maxOrNull()
+    val bottom = best { it.outfitRole == "Bottom" }
+    val pairCore = if (top != null && bottom != null) top + bottom else null
+    val core = listOfNotNull(pairCore, best { it.outfitRole == "OnePiece" }).maxOrNull() ?: return 0
+
+    return core +
+        (best { it.outfitRole == "Outerwear" } ?: 0) +
+        (best { it.outfitRole == "Footwear" } ?: 0) +
+        (best(Slots::isWarmthAccessory) ?: 0) +
+        (best { it.outfitRole == "Accessory" && !Slots.isWarmthAccessory(it) } ?: 0)
 }

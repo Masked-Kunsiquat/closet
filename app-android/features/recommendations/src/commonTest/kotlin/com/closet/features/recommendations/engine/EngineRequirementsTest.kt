@@ -436,4 +436,75 @@ class EngineRequirementsTest {
         val outfit = listOf(top(1, "T-Shirt"), item(3, "Bottom", subcategoryName = "Jeans"), item(6, "Footwear", subcategoryName = "Sandals"))
         assertFalse(engine.meetsAll(outfit, plan, emptySet()))
     }
+
+    // =========================================================================
+    // Review findings: owned bound, warmth fit timing, duplicate removal
+    // =========================================================================
+
+    @Test
+    fun `warm dresses and no coat keep warmth and meet the need`() {
+        // 5 C low, 12 C high: need 0.52. Three WARM dresses (0.75) and no coat.
+        val input = engineInput(
+            candidates = (1L..3L).map { item(it, "OnePiece", subcategoryName = "Dress", warmthLevel = WarmthLevel.WARM) },
+            weather = weather(tempLow = 5.0, tempHigh = 12.0),
+        )
+        val result = engine.recommendDetailed(input)
+        assertTrue(WARMTH in planDay(input).active, "warmth is active")
+        assertFalse(WARMTH in result.relaxed, "warmth is kept")
+        assertTrue(result.combos.isNotEmpty())
+        val need = planDay(input).warmthNeedClo!!
+        result.combos.forEach { assertTrue(Warmth.outfitClo(it.items) >= need, "${it.key()} below the need") }
+    }
+
+    @Test
+    fun `the warmth fit waits for shoes that add insulation`() {
+        // Need 0.45 (6.75 C). Mandatory MEDIUM boots (0.45) meet it alone; four LIGHT coats would
+        // overshoot. Judged before the boots, every coat beats "no coat" and fills a beam of 4.
+        val input = engineInput(
+            candidates = listOf(
+                item(1, "Top", subcategoryName = "T-Shirt"),
+                item(2, "Bottom", subcategoryName = "Jeans"),
+                item(3, "Footwear", subcategoryName = "Boots", warmthLevel = WarmthLevel.MEDIUM),
+            ) + (4L..7L).map { item(it, "Outerwear", subcategoryName = "Jacket", warmthLevel = WarmthLevel.LIGHT) },
+            weather = weather(tempLow = 6.75, tempHigh = 12.0),
+            // The coats were worn yesterday, so "no coat" never wins only by a tie.
+            lastWornDates = (4L..7L).associateWith { ItemLastWorn(it, "2026-03-30") },
+            today = LocalDate(2026, 3, 31),
+        )
+        val plan = planDay(input)
+        assertEquals(setOf(FOOTWEAR, WARMTH, NOT_TOO_WARM), plan.active)
+        val result = engine.assemble(
+            input, topN = 1, exclude = emptySet(), random = null,
+            coreBeam = OutfitRecommendationEngine.CORE_BEAM, beamPerCore = 4,
+            plan = plan, kept = plan.active,
+            context = StageTwoContext(plan.warmthNeedClo, false, false),
+        )
+        assertEquals(setOf(1L, 2L, 3L), result.single().key(), "the uncoated outfit with boots is on target")
+    }
+
+    @Test
+    fun `duplicate removal keeps the only rain-ready boot`() {
+        // Two black boots of one subcategory; the rain-ready one was worn yesterday, so it sorts behind.
+        val black = listOf(ColorHex("#000000", "Neutral", share = 1.0, wearsAsNeutral = true))
+        fun boot(id: Long, rainReady: Boolean) = item(
+            id, "Footwear", subcategoryId = 9, subcategoryName = "Boots", colorHexes = black,
+            colorFamilies = setOf("Neutral"), rainReady = rainReady,
+        )
+        // Three shirts, so a page of cores is feasible with rain kept only when the rain-ready boot survives.
+        val input = engineInput(
+            candidates = (5L..7L).map { top(it, "Shirt", WarmthLevel.LIGHT) } + listOf(
+                item(2, "Bottom", subcategoryName = "Jeans", warmthLevel = WarmthLevel.MEDIUM),
+                boot(3, rainReady = false),
+                boot(4, rainReady = true),
+            ),
+            weather = weather(tempLow = 8.0, tempHigh = 12.0, isRaining = true),
+            lastWornDates = mapOf(4L to ItemLastWorn(4L, "2026-03-30")),
+            today = LocalDate(2026, 3, 31),
+        )
+        assertTrue(RAIN in planDay(input).active)
+        val result = engine.recommendDetailed(input)
+        assertFalse(RAIN in result.relaxed, "rain is kept")
+        assertTrue(result.combos.isNotEmpty())
+        result.combos.forEach { assertTrue(4L in it.key(), "${it.key()} lacks the rain-ready boot") }
+    }
 }

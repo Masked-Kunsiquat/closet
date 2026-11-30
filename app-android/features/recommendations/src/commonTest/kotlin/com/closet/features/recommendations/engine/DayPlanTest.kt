@@ -155,6 +155,62 @@ class DayPlanTest {
     }
 
     @Test
+    fun `the planner rounds the need to centi-clo as assembly does`() {
+        // At a calm 0.5 C low the need is 0.7000000000000001 clo: 70 centi-clo, like assembly's window.
+        val need = Warmth.need(0.5, false)
+        assertTrue(Warmth.reachesNeed(70, need))
+        assertFalse(Warmth.reachesNeed(69, need))
+
+        // A LIGHT tee + a NONE bottom + a MEDIUM jacket is a 70-centi-clo owned bound.
+        val owned = listOf(
+            tee(1),
+            item(2, "Bottom", subcategoryName = "Shorts"),
+            item(3, "Outerwear", subcategoryName = "Jacket", warmthLevel = WarmthLevel.MEDIUM),
+        )
+        val plan = planDay(engineInput(candidates = owned, weather = weather(tempLow = 0.5, tempHigh = 6.0)))
+        assertContains(plan.active, Requirement.WARMTH)
+    }
+
+    @Test
+    fun `the owned bound counts the bottom`() {
+        // Need 0.72 at 0 C. Tee 0.25 + coat 0.25 alone is 0.50; with MEDIUM trousers 0.95.
+        val coat = item(3, "Outerwear", subcategoryName = "Jacket", warmthLevel = WarmthLevel.LIGHT)
+        val plan = planDay(engineInput(candidates = listOf(tee(1), trousers(2), coat), weather = weather(tempLow = 0.0, tempHigh = 6.0)))
+        assertContains(plan.active, Requirement.WARMTH)
+    }
+
+    @Test
+    fun `the owned bound counts a one-piece`() {
+        // Need 0.52 at 5 C; three WARM dresses (0.75) and no coat reach it.
+        val dresses = (1L..3L).map { item(it, "OnePiece", subcategoryName = "Dress", warmthLevel = WarmthLevel.WARM) }
+        val plan = planDay(engineInput(candidates = dresses, weather = weather(tempLow = 5.0, tempHigh = 12.0)))
+        assertContains(plan.active, Requirement.WARMTH)
+    }
+
+    @Test
+    fun `the owned bound counts shoes but not open shoes on a cold day`() {
+        // Need 0.52 at 5 C. A NONE tee and bottom with MEDIUM boots reach 0.45 only; WARM boots 0.75.
+        val core = listOf(item(1, "Top", subcategoryName = "T-Shirt"), item(2, "Bottom", subcategoryName = "Shorts"))
+        val w = weather(tempLow = 5.0, tempHigh = 12.0)
+        val boots = item(3, "Footwear", subcategoryName = "Boots", warmthLevel = WarmthLevel.WARM)
+        assertContains(planDay(engineInput(candidates = core + boots, weather = w)).active, Requirement.WARMTH)
+        val sandals = item(3, "Footwear", subcategoryName = "Sandals", warmthLevel = WarmthLevel.WARM)
+        assertFalse(Requirement.WARMTH in planDay(engineInput(candidates = core + sandals, weather = w)).active)
+    }
+
+    @Test
+    fun `a mid-layer counts only over a base top`() {
+        // Need 0.72 at 0 C. Sweater 0.45 + trousers 0.45 = 0.90 as the only top; a base tee under it adds 0.25.
+        val w = weather(tempLow = 0.0, tempHigh = 6.0)
+        val bottom = item(2, "Bottom", subcategoryName = "Shorts", warmthLevel = WarmthLevel.LIGHT)
+        val sweater = item(3, "Top", subcategoryName = "Sweater", warmthLevel = WarmthLevel.MEDIUM)
+        // Sweater 45 + shorts 25 = 70 < 72: not reached without a base top.
+        assertFalse(Requirement.WARMTH in planDay(engineInput(candidates = listOf(bottom, sweater), weather = w)).active)
+        // Tee 25 + sweater 45 + shorts 25 = 95.
+        assertContains(planDay(engineInput(candidates = listOf(tee(1), bottom, sweater), weather = w)).active, Requirement.WARMTH)
+    }
+
+    @Test
     fun `loungewear needs no shoes`() {
         val shoes = listOf(boot(1))
         val lounge = planDay(engineInput(candidates = shoes, occasion = EngineOccasion(9, "Loungewear")))
