@@ -206,6 +206,15 @@ data class OutfitCombo(
 )
 
 /**
+ * What [OutfitRecommendationEngine.recommendDetailed] returns.
+ *
+ * @property combos  The outfits, best first (what [OutfitRecommendationEngine.recommend] returns).
+ * @property relaxed The day's active requirements that were not kept, because keeping them would
+ *                   leave fewer outfits than the page could otherwise show.
+ */
+data class EngineResult(val combos: List<OutfitCombo>, val relaxed: Set<Requirement>)
+
+/**
  * Identity of a combo: the set of its item IDs. Used for exclusion of already-shown combos
  * ([OutfitRecommendationEngine.recommend]'s `exclude`) and by the ViewModel's session tracking.
  */

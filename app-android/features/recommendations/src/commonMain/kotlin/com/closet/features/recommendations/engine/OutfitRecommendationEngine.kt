@@ -23,6 +23,12 @@ import kotlin.random.Random
  * [TOP_N]; the ViewModel asks for 25 when AI curation is on.
  *
  * ### Pipeline (engine v2, #96: a per-core stochastic beam)
+ * 0. Relaxation (#147) — [planDay] gives the day's active [Requirement]s. The floor is how many
+ *    outfits a [TOP_N] page gets with none kept; then, in priority order (OCCASION, FOOTWEAR,
+ *    WARMTH, RAIN, NOT_TOO_WARM), each is kept when the page still reaches the floor with it
+ *    added. Those passes run at the base beams with no exclusion and no jitter, so the kept set
+ *    is the same for Regenerate and for a larger page. The rest are relaxed
+ *    ([EngineResult.relaxed]) and become mild preferences in step 7.
  * 1. Hard filter — wash status (dirty items only with [EngineInput.includeWash]; [usable]),
  *    then the item-level part of the kept requirements ([Requirement]): under OCCASION a core
  *    item (Top, Bottom, OnePiece, so also the mid-layer) must be tagged for the occasion or be
@@ -218,36 +224,57 @@ class OutfitRecommendationEngine private constructor(
     // -------------------------------------------------------------------------
 
     /**
-     * Run the full recommendation pipeline and return the top-N combos.
-     *
-     * @param input   Pre-fetched engine input (no I/O performed inside this call).
-     * @param topN    Maximum number of combos to return. Defaults to [TOP_N] (3).
-     *                Pass a larger value (e.g. 25) when AI is enabled so the
-     *                coherence scorer has a wider pool to curate from.
-     * @param exclude Combo keys ([OutfitCombo.key]) never to return — the combos already shown
-     *                in the current session. Empty by default. When it leaves fewer than [topN]
-     *                outfits, the beams widen (bounded) before giving up.
-     * @param jitter  Optional randomness for every selection step: seeded Gumbel-top-k at
-     *                [TEMPERATURE] (see the class KDoc). [OutfitCombo.score] keeps the un-noised
-     *                value. Null (default) gives the deterministic strict top-k.
-     * @return Up to [topN] [OutfitCombo]s, best first, preferring distinct cores.
-     *         Empty if the wardrobe cannot form any valid, non-excluded outfit combination
-     *         within the widened beams.
+     * Run the full recommendation pipeline and return the top-N combos: the
+     * [recommendDetailed] combos, without the relaxed requirements.
      */
     fun recommend(
         input: EngineInput,
         topN: Int = TOP_N,
         exclude: Set<Set<Long>> = emptySet(),
         jitter: Random? = null,
-    ): List<OutfitCombo> {
+        shownPage: Boolean = false,
+    ): List<OutfitCombo> = recommendDetailed(input, topN, exclude, jitter, shownPage).combos
+
+    /**
+     * Run the full recommendation pipeline: choose the requirements to keep ([keptRequirements]),
+     * then assemble the top-N combos under them.
+     *
+     * @param input     Pre-fetched engine input (no I/O performed inside this call).
+     * @param topN      Maximum number of combos to return. Defaults to [TOP_N] (3).
+     *                  Pass a larger value (e.g. 25) when AI is enabled so the
+     *                  coherence scorer has a wider pool to curate from.
+     * @param exclude   Combo keys ([OutfitCombo.key]) never to return — the combos already shown
+     *                  in the current session. Empty by default. When it leaves fewer than [topN]
+     *                  outfits, the beams widen (bounded) before giving up. It never changes the
+     *                  kept requirements.
+     * @param jitter    Optional randomness for every selection step: seeded Gumbel-top-k at
+     *                  [TEMPERATURE] (see the class KDoc). [OutfitCombo.score] keeps the un-noised
+     *                  value. Null (default) gives the deterministic strict top-k.
+     * @param shownPage Accepted but not used yet: its behaviour arrives in a later task of #147.
+     * @return Up to [topN] [OutfitCombo]s, best first, preferring distinct cores, and the active
+     *         requirements that were relaxed. The combos are empty if the wardrobe cannot form any
+     *         valid, non-excluded outfit within the widened beams.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    fun recommendDetailed(
+        input: EngineInput,
+        topN: Int = TOP_N,
+        exclude: Set<Set<Long>> = emptySet(),
+        jitter: Random? = null,
+        shownPage: Boolean = false,
+    ): EngineResult {
         require(topN >= 0) { "topN must be >= 0, was $topN" }
         var coreBeam = CORE_BEAM
         var beamPerCore = BEAM_PER_CORE
-        // Until relaxation exists (#147, Task 5) every active requirement is kept, which may
-        // return fewer outfits; both relaxed flags are false.
         val plan = planDay(input)
-        val kept = plan.active
-        val context = StageTwoContext(plan.warmthNeedClo, false, false)
+        val kept = keptRequirements(input, plan)
+        val relaxed = plan.active - kept
+        val context = StageTwoContext(
+            warmthNeedClo = plan.warmthNeedClo,
+            relaxedFootwearPreferred = Requirement.FOOTWEAR in relaxed &&
+                anyUsable(input) { it.outfitRole == ROLE_FOOTWEAR },
+            relaxedRainPreferred = Requirement.RAIN in relaxed && anyUsable(input) { it.isRainGear() },
+        )
         fun assembleAtBeams() = assemble(input, topN, exclude, jitter, coreBeam, beamPerCore, plan, kept, context)
         var result = assembleAtBeams()
         // Widening: expands the beams if the result is short of topN (e.g. from exclusions or high topN).
@@ -259,8 +286,49 @@ class OutfitRecommendationEngine private constructor(
             beamPerCore = minOf(beamPerCore * 2, MAX_WIDENED_BEAM_PER_CORE)
             result = assembleAtBeams()
         }
-        return result
+        return EngineResult(result, relaxed)
     }
+
+    /**
+     * The requirements to keep for the day [plan] (spec resolution 1): the floor is how many
+     * outfits a page of [TOP_N] gets with nothing kept; then, through [Requirement.entries] in
+     * priority order, each active requirement is kept when the page still gets at least the floor
+     * with it added to those already kept. So the least important requirements are relaxed first.
+     * Every pass runs at the default beams, with no exclusion and no jitter, so Regenerate and a
+     * larger page reuse the same set.
+     */
+    private fun keptRequirements(input: EngineInput, plan: DayPlan): Set<Requirement> {
+        if (plan.active.isEmpty()) return emptySet()
+        val floor = feasiblePageSize(input, plan, emptySet())
+        if (floor == 0) return plan.active
+        val kept = mutableSetOf<Requirement>()
+        for (requirement in Requirement.entries) {
+            if (requirement !in plan.active) continue
+            if (feasiblePageSize(input, plan, kept + requirement) >= floor) kept += requirement
+        }
+        return kept
+    }
+
+    /**
+     * The size of a [TOP_N] page under [kept], at the default beams with no exclusion and no
+     * jitter: exactly `assemble(...).size`. With no exclusion every picked core extends to at
+     * least one complete outfit (the partials are pruned with an exact feasibility check), and the
+     * page fills from every complete outfit, so [TOP_N] feasible cores (at most [CORE_BEAM]) fill
+     * it without running the extension.
+     */
+    private fun feasiblePageSize(input: EngineInput, plan: DayPlan, kept: Set<Requirement>): Int {
+        val candidates = candidates(input, emptySet(), plan, kept) ?: return 0
+        val feasibleCores = candidates.cores()
+            .filter { feasible(it, plan, kept, candidates.completions.from(0, it)) }
+            .take(minOf(TOP_N, CORE_BEAM))
+            .count()
+        if (feasibleCores >= TOP_N) return TOP_N
+        return assemble(input, TOP_N, emptySet(), null, CORE_BEAM, BEAM_PER_CORE, plan, kept).size
+    }
+
+    /** True when some item passes [usable] (the wash rule) and [pick]. */
+    private fun anyUsable(input: EngineInput, pick: (EngineItem) -> Boolean): Boolean =
+        input.candidates.any { usable(it, input) && pick(it) }
 
     /**
      * Steps 1–8 at fixed beam sizes (no widening): prepare the candidates, pick [coreBeam] cores,
@@ -281,44 +349,9 @@ class OutfitRecommendationEngine private constructor(
         context: StageTwoContext = StageTwoContext.NEUTRAL,
     ): List<OutfitCombo> {
         if (topN == 0) return emptyList()
-        // 1. Hard filter: wash status, then the item-level part of the kept requirements
-        //    (occasion on core items, no heavy items on a hot day).
-        val safeItems = input.candidates.filter { usable(it, input) && allowedToday(it, plan, kept) }
-        if (safeItems.isEmpty()) return emptyList()
-
-        // 2. Score each item individually
-        val itemScores: Map<Long, Double> = safeItems.associateBy(
-            keySelector = { it.id },
-            valueTransform = { item -> itemScore(item, input) }
-        )
-
-        // 3. Candidates per role: score order, shown items after unshown (so the dedupe keeps
-        //    the unshown twin), near-identical items dropped. Both sorts are stable.
-        val shownItemIds: Set<Long> = exclude.flatMapTo(mutableSetOf()) { it }
-        val byRole: Map<String, List<EngineItem>> = safeItems
-            .groupBy { it.outfitRole ?: "Other" }
-            .mapValues { (_, items) ->
-                items
-                    .sortedByDescending { itemScores[it.id] ?: 1.0 }
-                    .let { sorted ->
-                        if (shownItemIds.isEmpty()) sorted else sorted.sortedBy { it.id in shownItemIds }
-                    }
-                    .deduplicateByColorAndSubcategory()
-            }
-        // Only slots with options take part, so the last selection (where exclusion applies)
-        // is the last slot that really decides something.
-        val accessories = byRole[ROLE_ACCESSORY].orEmpty()
-        val warmthNeeded = (plan.warmthNeedClo ?: 0.0) > 0.0
-        val slots = listOf(
-            Slot(SlotKind.MID_LAYER, byRole[ROLE_TOP].orEmpty().filter(Slots::isMidLayer)),
-            Slot(SlotKind.OUTERWEAR, byRole[ROLE_OUTERWEAR].orEmpty()),
-            Slot(SlotKind.FOOTWEAR, byRole[ROLE_FOOTWEAR].orEmpty(), noneAllowed = Requirement.FOOTWEAR !in kept),
-            Slot(
-                SlotKind.WARMTH_ACCESSORY,
-                if (warmthNeeded) accessories.filter(Slots::isWarmthAccessory) else emptyList(),
-            ),
-            Slot(SlotKind.ACCESSORY, accessories.filterNot(Slots::isWarmthAccessory)),
-        ).filter { it.options.isNotEmpty() }
+        val candidates = candidates(input, exclude, plan, kept) ?: return emptyList()
+        val itemScores = candidates.itemScores
+        val slots = candidates.slots
 
         // Stage 2's context applies term by term once the slots it reads are decided, so a
         // partial is not judged short of a layer still to come: the warmth fit once every warmth
@@ -351,16 +384,12 @@ class OutfitRecommendationEngine private constructor(
         //    selection, so it never takes a beam place.
         val excludeCores = slots.isEmpty() && exclude.isNotEmpty()
         val cores = mutableListOf<Scored>()
-        val completions = Completions(slots)
-        fun addCore(items: List<EngineItem>) {
-            if (excludeCores && items.idSet() in exclude) return
-            if (!feasible(items, plan, kept, completions.from(0, items))) return
+        val completions = candidates.completions
+        for (items in candidates.cores()) {
+            if (excludeCores && items.idSet() in exclude) continue
+            if (!feasible(items, plan, kept, completions.from(0, items))) continue
             cores.add(Scored(items, score(items, slots)))
         }
-        for (top in byRole[ROLE_TOP].orEmpty()) {
-            for (bottom in byRole[ROLE_BOTTOM].orEmpty()) addCore(listOf(top, bottom))
-        }
-        for (piece in byRole[ROLE_ONEPIECE].orEmpty()) addCore(listOf(piece))
         if (cores.isEmpty()) return emptyList()
         val shownCores = excludedCores(exclude, input)
         val (unshownCores, seenCores) = cores.partition { it.items.idSet() !in shownCores }
@@ -395,6 +424,76 @@ class OutfitRecommendationEngine private constructor(
         // 8. Final pick: order every complete outfit, then diversity by core + fill.
         val ordered = select(complete, complete.size).map { OutfitCombo(items = it.items, score = it.score) }
         return selectDiverse(ordered, topN, shownCores = shownCores)
+    }
+
+    /**
+     * Steps 1–3 and the slots: the usable items that pass the item-level part of [kept], their
+     * item scores, the candidates per role (score order, items in [exclude] after the others,
+     * near-identical items dropped; both sorts are stable), and the optional slots that have
+     * options. Null when no item is left.
+     */
+    private fun candidates(
+        input: EngineInput,
+        exclude: Set<Set<Long>>,
+        plan: DayPlan,
+        kept: Set<Requirement>,
+    ): Candidates? {
+        // 1. Hard filter: wash status, then the item-level part of the kept requirements
+        //    (occasion on core items, no heavy items on a hot day).
+        val safeItems = input.candidates.filter { usable(it, input) && allowedToday(it, plan, kept) }
+        if (safeItems.isEmpty()) return null
+
+        // 2. Score each item individually
+        val itemScores: Map<Long, Double> = safeItems.associateBy(
+            keySelector = { it.id },
+            valueTransform = { item -> itemScore(item, input) }
+        )
+
+        // 3. Candidates per role: score order, shown items after unshown (so the dedupe keeps
+        //    the unshown twin), near-identical items dropped. Both sorts are stable.
+        val shownItemIds: Set<Long> = exclude.flatMapTo(mutableSetOf()) { it }
+        val byRole: Map<String, List<EngineItem>> = safeItems
+            .groupBy { it.outfitRole ?: "Other" }
+            .mapValues { (_, items) ->
+                items
+                    .sortedByDescending { itemScores[it.id] ?: 1.0 }
+                    .let { sorted ->
+                        if (shownItemIds.isEmpty()) sorted else sorted.sortedBy { it.id in shownItemIds }
+                    }
+                    .deduplicateByColorAndSubcategory()
+            }
+        // Only slots with options take part, so the last selection (where exclusion applies)
+        // is the last slot that really decides something.
+        val accessories = byRole[ROLE_ACCESSORY].orEmpty()
+        val warmthNeeded = (plan.warmthNeedClo ?: 0.0) > 0.0
+        val slots = listOf(
+            Slot(SlotKind.MID_LAYER, byRole[ROLE_TOP].orEmpty().filter(Slots::isMidLayer)),
+            Slot(SlotKind.OUTERWEAR, byRole[ROLE_OUTERWEAR].orEmpty()),
+            Slot(SlotKind.FOOTWEAR, byRole[ROLE_FOOTWEAR].orEmpty(), noneAllowed = Requirement.FOOTWEAR !in kept),
+            Slot(
+                SlotKind.WARMTH_ACCESSORY,
+                if (warmthNeeded) accessories.filter(Slots::isWarmthAccessory) else emptyList(),
+            ),
+            Slot(SlotKind.ACCESSORY, accessories.filterNot(Slots::isWarmthAccessory)),
+        ).filter { it.options.isNotEmpty() }
+        return Candidates(itemScores, byRole, slots)
+    }
+
+    /** What [candidates] prepares for one search. */
+    private class Candidates(
+        val itemScores: Map<Long, Double>,
+        val byRole: Map<String, List<EngineItem>>,
+        val slots: List<Slot>,
+    ) {
+        val completions = Completions(slots)
+
+        /** Every core, unfiltered: Top × Bottom pairs, then OnePieces. */
+        fun cores(): Sequence<List<EngineItem>> = sequence {
+            for (top in byRole[ROLE_TOP].orEmpty()) {
+                for (bottom in byRole[ROLE_BOTTOM].orEmpty()) yield(listOf(top, bottom))
+            }
+            for (piece in byRole[ROLE_ONEPIECE].orEmpty()) yield(listOf(piece))
+        }
     }
 
     /** A (partial) outfit and its un-noised outfit score. */
