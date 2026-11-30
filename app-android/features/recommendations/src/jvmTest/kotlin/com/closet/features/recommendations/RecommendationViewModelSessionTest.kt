@@ -16,6 +16,7 @@ import com.closet.features.recommendations.ai.OutfitCoherenceScorer
 import com.closet.features.recommendations.engine.CoWearStats
 import com.closet.features.recommendations.engine.ColorHex
 import com.closet.features.recommendations.engine.core
+import com.closet.features.recommendations.engine.item as engineItem
 import com.closet.features.recommendations.engine.EngineInput
 import com.closet.features.recommendations.engine.OutfitCombo
 import com.closet.features.recommendations.engine.OutfitRecommendationEngine
@@ -320,6 +321,53 @@ class RecommendationViewModelSessionTest {
         // (Recording the whole pool would exclude all 4 and restart the cycle with 3.)
         assertEquals(1, second.size)
         assertTrue(keys(second).none { it in keys(first) })
+    }
+
+    /** A mocked engine that returns [pool] from every recommend and records each call's page size and shownPage. */
+    private fun recordingEngine(
+        pool: List<OutfitCombo>,
+        calls: MutableList<Pair<Int, Boolean>>,
+    ): OutfitRecommendationEngine = mockk {
+        every { recommend(any(), any(), any(), any(), any()) } answers {
+            calls += secondArg<Int>() to arg<Boolean>(4)
+            pool
+        }
+        every { itemScore(any(), any()) } returns 1.0
+    }
+
+    @Test fun withoutAiTheEngineIsAskedForTheShownPage() {
+        val calls = mutableListOf<Pair<Int, Boolean>>()
+        buildViewModel(aiReady = false, engine = recordingEngine(emptyList(), calls)).onWeatherConfirmed(weather)
+        assertEquals(listOf(OutfitRecommendationEngine.TOP_N to true), calls)
+    }
+
+    @Test fun withAiTheEngineIsAskedForAPoolOf25() {
+        val calls = mutableListOf<Pair<Int, Boolean>>()
+        buildViewModel(aiReady = true, engine = recordingEngine(emptyList(), calls)).onWeatherConfirmed(weather)
+        assertEquals(listOf(25 to false), calls)
+    }
+
+    @Test fun aiFailureFallbackPicksTheShownPageFromThePool() {
+        fun combo(vararg ids: Long) = OutfitCombo(
+            ids.map { id ->
+                val role = when (id) {
+                    1L, 2L, 7L -> "Top"
+                    5L -> "Accessory"
+                    else -> "Bottom"
+                }
+                engineItem(id, role)
+            },
+            score = 1.0,
+        )
+        // take(3) would show 1+3 and 1+3+5, a one-item swap; the shown page skips the second.
+        val pool = listOf(combo(1, 3), combo(1, 3, 5), combo(2, 4), combo(7, 6))
+        val calls = mutableListOf<Pair<Int, Boolean>>()
+        val vm = buildViewModel(aiReady = true, engine = recordingEngine(pool, calls))
+        vm.onWeatherConfirmed(weather)
+        val page = results(vm)
+        assertEquals(listOf(setOf(1L, 3L), setOf(2L, 4L), setOf(6L, 7L)), keys(page))
+        assertEquals(OutfitRecommendationEngine.pickShownPage(pool, OutfitRecommendationEngine.TOP_N), page)
+        assertEquals(listOf(25 to false), calls)
     }
 
     // Learned taste is paused (#142): stored weights are ignored and nothing is trained,
