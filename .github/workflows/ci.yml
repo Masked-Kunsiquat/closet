@@ -70,6 +70,17 @@ jobs:
           path: ${{ matrix.reports }}
           retention-days: 7
 
+      # A test JVM that crashes in native code (#140) writes hs_err_pid<N>.log into its working
+      # directory; the file names the Java frames, so the next crash points at the test and call.
+      - name: Upload JVM crash logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: jvm-crash-logs-${{ matrix.name }}
+          path: app-android/**/hs_err_pid*.log
+          if-no-files-found: ignore
+          retention-days: 14
+
   # "Now" and "today" are read through AppClock (#112). Only the clock itself and the
   # entity timestamp defaults may read the system clock directly.
   clock-reads:
