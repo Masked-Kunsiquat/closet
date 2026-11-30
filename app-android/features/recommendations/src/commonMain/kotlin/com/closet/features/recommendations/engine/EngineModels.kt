@@ -41,6 +41,10 @@ import kotlinx.datetime.LocalDate
  *                          history ([EffectiveWeather.warmth]). Not read by the engine yet (PR 2 of #147).
  * @property rainReady      Effective rain-readiness: the user's override, else the derived flag refined
  *                          by wear history ([EffectiveWeather.rainReady]). Not read by the engine yet.
+ * @property isClean        True when the item's wash status is Clean. Dirty items are usable only
+ *                          when [EngineInput.includeWash] is true.
+ * @property occasionIds    Ids of the occasions the item is tagged for. Empty means untagged.
+ * @property seasonNames    Names of the seasons the item is tagged for. Empty means untagged.
  */
 data class EngineItem(
     val id: Long,
@@ -58,6 +62,9 @@ data class EngineItem(
     val materials: Set<String> = emptySet(),
     val warmthLevel: WarmthLevel = WarmthLevel.NONE,
     val rainReady: Boolean = false,
+    val isClean: Boolean = true,
+    val occasionIds: Set<Long> = emptySet(),
+    val seasonNames: Set<String> = emptySet(),
 ) {
     /**
      * This item's [ColorHarmony.harmonyColor], computed once. It lives in the body so it stays out
@@ -94,9 +101,8 @@ data class ColorHex(
  * All DB queries have already been executed by the time this object is built.
  * The engine is pure: it performs no I/O and has no Android/DI dependencies.
  *
- * @property candidates       Items that passed the DAO hard filters (Active + Clean
- *                            + season/occasion). The engine re-applies an Active+Clean
- *                            guard as a safety check.
+ * @property candidates       Every Active item. The engine applies wash status, occasion and
+ *                            weather itself.
  * @property tempPercentiles  Map from item ID to pre-computed 10th/90th temp percentiles.
  *                            Items absent from the map have insufficient log data.
  * @property rainSuitability  Map from item ID to rain suitability row.
@@ -116,6 +122,9 @@ data class ColorHex(
  * @property tasteWeights     Personalized taste weights learned from wear history, or
  *                            [com.closet.features.recommendations.engine.learning.TasteWeights.DEFAULT]
  *                            at cold start.
+ * @property occasion         The occasion the user picked, or null for none.
+ * @property calendarSeason   The calendar season name for the day, or null when unknown.
+ * @property includeWash      True when dirty items may be used.
  */
 data class EngineInput(
     val candidates: List<EngineItem>,
@@ -130,7 +139,13 @@ data class EngineInput(
     val subcategoryCoWear: CoWearStats = CoWearStats.EMPTY,
     val tasteWeights: com.closet.features.recommendations.engine.learning.TasteWeights =
         com.closet.features.recommendations.engine.learning.TasteWeights.DEFAULT,
+    val occasion: EngineOccasion? = null,
+    val calendarSeason: String? = null,
+    val includeWash: Boolean = false,
 )
+
+/** An occasion the user can dress for, by id and display name. */
+data class EngineOccasion(val id: Long, val name: String)
 
 /**
  * A cosine neighbor of an item with its cosine similarity in [-1.0, 1.0].
