@@ -386,7 +386,11 @@ class RecommendationViewModel(
         val runEngineOnce = { exclude: Set<Set<Long>> ->
             // First pick of a session is seeded by the date; Regenerate is unseeded.
             val jitter = if (firstOfSession) Random(today.toEpochDays()) else Random(Random.nextLong())
-            pipeline.recommend(input, baseRequest.copy(topN = topN, exclude = exclude, jitter = jitter))
+            // Without AI the engine's combos are the shown page; with AI they are the scorer's pool.
+            pipeline.recommend(
+                input,
+                baseRequest.copy(topN = topN, exclude = exclude, jitter = jitter, shownPage = !aiReady),
+            )
         }
         val shownSoFar = shownComboKeys.toSet()
         var programmaticCombos = runEngineOnce(shownSoFar)
@@ -423,8 +427,13 @@ class RecommendationViewModel(
             null
         }
 
-        // AI fallback shows only the default page, so only what is shown gets recorded.
-        return aiCombos ?: programmaticCombos.take(OutfitRecommendationEngine.TOP_N)
+        // AI fallback shows only the default page, so only what is shown gets recorded. Without AI
+        // the engine already picked that page; from the AI path's pool it is picked here.
+        return aiCombos ?: if (aiReady) {
+            OutfitRecommendationEngine.pickShownPage(programmaticCombos, OutfitRecommendationEngine.TOP_N)
+        } else {
+            programmaticCombos
+        }
     }
 
     /**

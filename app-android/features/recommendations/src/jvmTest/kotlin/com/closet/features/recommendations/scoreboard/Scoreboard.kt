@@ -190,16 +190,16 @@ object Scoreboard {
             isRaining = day.weather.raining,
             isWindy = day.weather.windy,
         )
-        fun request(topN: Int) = PipelineRequest(
+        fun request(topN: Int, shownPage: Boolean) = PipelineRequest(
             today = today, occasionId = occasionId, weather = weather, topN = topN,
-            jitter = Random(today.toEpochDays()),
+            jitter = Random(today.toEpochDays()), shownPage = shownPage,
         )
 
         val keysById = fixture.itemIds.entries.associate { (key, id) -> id to key }
         fun keys(combo: OutfitCombo) =
             combo.items.map { keysById[it.id] ?: error("Combo item ${it.id} is not in the fixture") }
-        val page = pipeline.run(request(PAGE_SIZE)).map(::keys)
-        val top10 = pipeline.run(request(HIT_DEPTH)).map(::keys)
+        val page = pipeline.run(request(PAGE_SIZE, shownPage = true)).map(::keys)
+        val top10 = pipeline.run(request(HIT_DEPTH, shownPage = false)).map(::keys)
 
         val byKey = persona.items.associateBy { it.key }
         fun core(keys: List<String>) = keys.filter { byKey.getValue(it).category in CORE_ROLES }.toSet()

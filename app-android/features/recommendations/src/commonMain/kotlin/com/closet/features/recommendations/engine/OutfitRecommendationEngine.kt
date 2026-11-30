@@ -217,6 +217,39 @@ class OutfitRecommendationEngine private constructor(
 
         // Sentinel for "never worn" tie-breaking — sorts before any real date.
         private const val NEVER_WORN_SENTINEL = ""
+
+        /**
+         * The page the user sees: greedily takes from [sorted] (best first) up to [topN] combos,
+         * in three passes over what is left:
+         * 1. a combo with a new core (not picked, not in [shownCores]) that [differsFrom] every pick;
+         * 2. any combo that [differsFrom] every pick;
+         * 3. the best remaining, so the page still fills when everything is similar.
+         */
+        internal fun pickShownPage(
+            sorted: List<OutfitCombo>,
+            topN: Int,
+            shownCores: Set<Set<Long>> = emptySet(),
+        ): List<OutfitCombo> {
+            val picked = mutableListOf<OutfitCombo>()
+            val remaining = sorted.toMutableList()
+            fun pass(accept: (OutfitCombo) -> Boolean) {
+                val iterator = remaining.iterator()
+                while (picked.size < topN && iterator.hasNext()) {
+                    val combo = iterator.next()
+                    if (accept(combo)) {
+                        picked.add(combo)
+                        iterator.remove()
+                    }
+                }
+            }
+            val seenCores = shownCores.toMutableSet()
+            pass { combo ->
+                combo.core() !in seenCores && picked.all { combo.differsFrom(it) } && seenCores.add(combo.core())
+            }
+            pass { combo -> picked.all { combo.differsFrom(it) } }
+            pass { true }
+            return picked
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -250,12 +283,13 @@ class OutfitRecommendationEngine private constructor(
      * @param jitter    Optional randomness for every selection step: seeded Gumbel-top-k at
      *                  [TEMPERATURE] (see the class KDoc). [OutfitCombo.score] keeps the un-noised
      *                  value. Null (default) gives the deterministic strict top-k.
-     * @param shownPage Accepted but not used yet: its behaviour arrives in a later task of #147.
+     * @param shownPage True when the combos are the page the user sees: the page is then picked
+     *                  by [pickShownPage] (outfits that differ in at least two items). False
+     *                  (default) for a pool, which prefers distinct cores only.
      * @return Up to [topN] [OutfitCombo]s, best first, preferring distinct cores, and the active
      *         requirements that were relaxed. The combos are empty if the wardrobe cannot form any
      *         valid, non-excluded outfit within the widened beams.
      */
-    @Suppress("UNUSED_PARAMETER")
     fun recommendDetailed(
         input: EngineInput,
         topN: Int = TOP_N,
@@ -275,7 +309,8 @@ class OutfitRecommendationEngine private constructor(
                 anyUsable(input) { it.outfitRole == ROLE_FOOTWEAR },
             relaxedRainPreferred = Requirement.RAIN in relaxed && anyUsable(input) { it.isRainGear() },
         )
-        fun assembleAtBeams() = assemble(input, topN, exclude, jitter, coreBeam, beamPerCore, plan, kept, context)
+        fun assembleAtBeams() =
+            assemble(input, topN, exclude, jitter, coreBeam, beamPerCore, plan, kept, context, shownPage)
         var result = assembleAtBeams()
         // Widening: expands the beams if the result is short of topN (e.g. from exclusions or high topN).
         while (
@@ -314,9 +349,11 @@ class OutfitRecommendationEngine private constructor(
      * jitter: exactly `assemble(...).size`. With no exclusion every picked core extends to at
      * least one complete outfit (the partials are pruned with an exact feasibility check), and the
      * page fills from every complete outfit, so [TOP_N] feasible cores (at most [CORE_BEAM]) fill
-     * it without running the extension.
+     * it without running the extension. The shown page has the same size ([pickShownPage] fills
+     * from every complete outfit too), so the passes run without it. Internal for its equivalence
+     * test.
      */
-    private fun feasiblePageSize(input: EngineInput, plan: DayPlan, kept: Set<Requirement>): Int {
+    internal fun feasiblePageSize(input: EngineInput, plan: DayPlan, kept: Set<Requirement>): Int {
         val candidates = candidates(input, emptySet(), plan, kept) ?: return 0
         val feasibleCores = candidates.cores()
             .filter { feasible(it, plan, kept, candidates.completions.from(0, it)) }
@@ -334,8 +371,9 @@ class OutfitRecommendationEngine private constructor(
      * Steps 1–8 at fixed beam sizes (no widening): prepare the candidates, pick [coreBeam] cores,
      * extend each one separately through the optional slots keeping [beamPerCore] partials,
      * then pick the page. Every returned outfit meets every requirement in [kept] for the day
-     * [plan]; [context] is stage 2's view of the day. Internal so tests can run the search
-     * without widening.
+     * [plan]; [context] is stage 2's view of the day. The page is [pickShownPage]'s when
+     * [shownPage], otherwise [selectDiverse]'s. Internal so tests can run the search without
+     * widening.
      */
     internal fun assemble(
         input: EngineInput,
@@ -347,6 +385,7 @@ class OutfitRecommendationEngine private constructor(
         plan: DayPlan = DayPlan.NONE,
         kept: Set<Requirement> = emptySet(),
         context: StageTwoContext = StageTwoContext.NEUTRAL,
+        shownPage: Boolean = false,
     ): List<OutfitCombo> {
         if (topN == 0) return emptyList()
         val candidates = candidates(input, exclude, plan, kept) ?: return emptyList()
@@ -421,9 +460,14 @@ class OutfitRecommendationEngine private constructor(
         }
         if (complete.isEmpty()) return emptyList()
 
-        // 8. Final pick: order every complete outfit, then diversity by core + fill.
+        // 8. Final pick: order every complete outfit, then the shown page (two-item difference)
+        //    or diversity by core, + fill.
         val ordered = select(complete, complete.size).map { OutfitCombo(items = it.items, score = it.score) }
-        return selectDiverse(ordered, topN, shownCores = shownCores)
+        return if (shownPage) {
+            pickShownPage(ordered, topN, shownCores = shownCores)
+        } else {
+            selectDiverse(ordered, topN, shownCores = shownCores)
+        }
     }
 
     /**
@@ -904,6 +948,16 @@ internal fun OutfitCombo.core(): Set<Long> =
         .filter { it.outfitRole in OutfitRecommendationEngine.CORE_ROLES }
         .map { it.id }
         .toSet()
+
+/**
+ * True when this combo and [other] are different outfits: one of them has at least two items the
+ * other lacks (`max(|A - B|, |B - A|) >= 2` over the item-ID sets). A one-item swap is not.
+ */
+internal fun OutfitCombo.differsFrom(other: OutfitCombo): Boolean {
+    val mine = key()
+    val theirs = other.key()
+    return maxOf(mine.count { it !in theirs }, theirs.count { it !in mine }) >= 2
+}
 
 /**
  * What stage 2 needs to know about the day beyond the items.

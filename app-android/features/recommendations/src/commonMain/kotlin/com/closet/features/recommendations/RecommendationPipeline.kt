@@ -62,9 +62,15 @@ internal class RecommendationPipeline(
         return recommend(input, request)
     }
 
-    /** Runs the engine once on an already-built [input], with [request]'s topN, exclusion and jitter. */
+    /** Runs the engine once on an already-built [input], with [request]'s topN, exclusion, jitter and shownPage. */
     fun recommend(input: EngineInput, request: PipelineRequest): List<OutfitCombo> =
-        engine.recommend(input, topN = request.topN, exclude = request.exclude, jitter = request.jitter)
+        engine.recommend(
+            input,
+            topN = request.topN,
+            exclude = request.exclude,
+            jitter = request.jitter,
+            shownPage = request.shownPage,
+        )
 
     /**
      * Builds the EngineInput without running the engine; null when there are no candidates.
