@@ -1,0 +1,223 @@
+package com.closet.features.recommendations.engine
+
+import com.closet.core.data.weather.WarmthLevel
+import com.closet.features.recommendations.engine.Requirement.FOOTWEAR
+import com.closet.features.recommendations.engine.Requirement.NOT_TOO_WARM
+import com.closet.features.recommendations.engine.Requirement.OCCASION
+import com.closet.features.recommendations.engine.Requirement.RAIN
+import com.closet.features.recommendations.engine.Requirement.WARMTH
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/** Two-stage engine (#147): the mid-layer and warmth-accessory slots, and the kept requirements as hard filters. */
+class EngineRequirementsTest {
+
+    private val engine = OutfitRecommendationEngine()
+
+    /** Every complete outfit [assemble] can return at the base beams, for [kept] on [input]'s day. */
+    private fun assembleAll(input: EngineInput, kept: Set<Requirement>): List<OutfitCombo> {
+        val plan = planDay(input)
+        return engine.assemble(
+            input, topN = 100, exclude = emptySet(), random = null,
+            coreBeam = OutfitRecommendationEngine.CORE_BEAM,
+            beamPerCore = OutfitRecommendationEngine.BEAM_PER_CORE,
+            plan = plan,
+            kept = kept,
+            context = StageTwoContext(plan.warmthNeedClo, false, false),
+        )
+    }
+
+    private fun assertMeetsAll(results: List<OutfitCombo>, input: EngineInput, kept: Set<Requirement>) {
+        val plan = planDay(input)
+        assertTrue(results.isNotEmpty(), "expected some outfit")
+        results.forEach { assertTrue(engine.meetsAll(it.items, plan, kept), "${it.key()} breaks $kept") }
+    }
+
+    private fun top(id: Long, sub: String, level: WarmthLevel = WarmthLevel.NONE, occasions: Set<Long> = emptySet()) =
+        item(id, "Top", subcategoryName = sub, warmthLevel = level, occasionIds = occasions)
+
+    private fun List<OutfitCombo>.ids() = map { it.key() }
+
+    // =========================================================================
+    // Mid-layer
+    // =========================================================================
+
+    @Test
+    fun `a sweater can layer over a shirt`() {
+        val input = engineInput(
+            candidates = listOf(
+                top(1, "Shirt"),
+                top(2, "Sweater", WarmthLevel.MEDIUM),
+                item(3, "Bottom", subcategoryName = "Trousers"),
+                item(4, "Outerwear", subcategoryName = "Jacket", warmthLevel = WarmthLevel.LIGHT),
+            ),
+            weather = weather(tempLow = 5.0, tempHigh = 10.0),
+        )
+        assertEquals(0.52, planDay(input).warmthNeedClo!!, 1e-9)
+        val results = assembleAll(input, setOf(WARMTH))
+        assertTrue(results.any { r -> r.items.map { it.id }.containsAll(listOf(1L, 2L)) }, "results: ${results.ids()}")
+        assertMeetsAll(results, input, setOf(WARMTH))
+    }
+
+    @Test
+    fun `no mid-layer over a sweater core or a one-piece`() {
+        val input = engineInput(
+            candidates = listOf(
+                top(1, "Sweater", WarmthLevel.MEDIUM),
+                top(2, "Hoodie", WarmthLevel.LIGHT),
+                item(3, "Bottom", subcategoryName = "Trousers"),
+                item(4, "OnePiece", subcategoryName = "Dress"),
+                item(5, "Outerwear", subcategoryName = "Jacket", warmthLevel = WarmthLevel.LIGHT),
+            ),
+            weather = weather(tempLow = 5.0, tempHigh = 10.0),
+        )
+        val results = assembleAll(input, emptySet())
+        assertTrue(results.isNotEmpty())
+        results.forEach { r ->
+            val tops = r.items.count { it.outfitRole == "Top" }
+            assertTrue(tops <= 1, "a mid-layer over a non-base top: ${r.key()}")
+            if (r.items.any { it.outfitRole == "OnePiece" }) assertEquals(0, tops, "a top with a one-piece: ${r.key()}")
+        }
+    }
+
+    // =========================================================================
+    // Hard requirements
+    // =========================================================================
+
+    @Test
+    fun `kept warmth never returns an outfit below the need`() {
+        val input = engineInput(
+            candidates = listOf(
+                top(1, "T-Shirt"),
+                top(2, "Shirt"),
+                top(3, "Sweater", WarmthLevel.MEDIUM),
+                top(4, "Cardigan", WarmthLevel.LIGHT),
+                item(5, "Bottom", subcategoryName = "Jeans"),
+                item(6, "Outerwear", subcategoryName = "Jacket", warmthLevel = WarmthLevel.LIGHT),
+                item(7, "Outerwear", subcategoryName = "Coat", warmthLevel = WarmthLevel.WARM),
+                item(8, "Footwear", subcategoryName = "Boots"),
+                item(9, "Accessory", subcategoryName = "Scarf", warmthLevel = WarmthLevel.LIGHT),
+            ),
+            weather = weather(tempLow = 0.0, tempHigh = 4.0),
+        )
+        val need = planDay(input).warmthNeedClo!!
+        val results = assembleAll(input, setOf(WARMTH))
+        assertTrue(results.isNotEmpty())
+        results.forEach { assertTrue(Warmth.outfitClo(it.items) >= need - 1e-9, "${it.key()} is below $need") }
+        assertMeetsAll(results, input, setOf(WARMTH))
+    }
+
+    @Test
+    fun `kept footwear always includes shoes`() {
+        val input = engineInput(
+            candidates = listOf(
+                top(1, "T-Shirt"), top(2, "Polo"),
+                item(3, "Bottom"),
+                item(4, "Footwear", subcategoryName = "Sneakers"),
+                item(5, "Footwear", subcategoryName = "Loafers"),
+                item(6, "Accessory", subcategoryName = "Watch"),
+            ),
+        )
+        val results = assembleAll(input, setOf(FOOTWEAR))
+        assertTrue(results.isNotEmpty())
+        results.forEach { r -> assertTrue(r.items.any { it.outfitRole == "Footwear" }, "no shoes: ${r.key()}") }
+        assertMeetsAll(results, input, setOf(FOOTWEAR))
+    }
+
+    @Test
+    fun `kept rain always includes rain gear`() {
+        val input = engineInput(
+            candidates = listOf(
+                top(1, "T-Shirt"), top(2, "Shirt"),
+                item(3, "Bottom"),
+                item(4, "Outerwear", subcategoryName = "Raincoat", warmthLevel = WarmthLevel.LIGHT, rainReady = true),
+                item(5, "Outerwear", subcategoryName = "Blazer", warmthLevel = WarmthLevel.LIGHT),
+                item(6, "Footwear", subcategoryName = "Sneakers"),
+                item(7, "Accessory", subcategoryName = "Watch"),
+            ),
+            weather = weather(tempLow = 12.0, tempHigh = 15.0, isRaining = true),
+        )
+        val results = assembleAll(input, setOf(RAIN))
+        assertTrue(results.isNotEmpty())
+        results.forEach { r -> assertTrue(r.items.any { it.id == 4L }, "no rain gear: ${r.key()}") }
+        assertMeetsAll(results, input, setOf(RAIN))
+    }
+
+    @Test
+    fun `not too warm drops a coat on a hot day`() {
+        val input = engineInput(
+            candidates = listOf(
+                top(1, "T-Shirt"),
+                top(2, "Sweater", WarmthLevel.MEDIUM),
+                item(3, "Bottom", subcategoryName = "Shorts"),
+                item(4, "Outerwear", subcategoryName = "Coat", warmthLevel = WarmthLevel.HEAVY),
+                item(5, "Outerwear", subcategoryName = "Jacket", warmthLevel = WarmthLevel.LIGHT),
+                item(6, "Footwear", subcategoryName = "Sandals"),
+            ),
+            weather = weather(tempLow = 26.0, tempHigh = 31.0),
+        )
+        val need = planDay(input).warmthNeedClo!!
+        val results = assembleAll(input, setOf(NOT_TOO_WARM))
+        assertTrue(results.isNotEmpty())
+        results.forEach { r ->
+            assertTrue(r.items.none { it.warmthLevel == WarmthLevel.HEAVY }, "a heavy item: ${r.key()}")
+            assertTrue(
+                Warmth.outfitClo(r.items) <= need + Warmth.NOT_TOO_WARM_MARGIN_CLO + 1e-9,
+                "too warm: ${r.key()}",
+            )
+        }
+        assertMeetsAll(results, input, setOf(NOT_TOO_WARM))
+    }
+
+    // =========================================================================
+    // Warmth accessory and occasion
+    // =========================================================================
+
+    @Test
+    fun `a scarf is offered only when warmth is needed and never as the general accessory`() {
+        val wardrobe = listOf(
+            top(1, "T-Shirt"),
+            item(2, "Bottom"),
+            item(3, "Accessory", subcategoryName = "Scarf", warmthLevel = WarmthLevel.LIGHT),
+            item(4, "Accessory", subcategoryName = "Hat/Cap", warmthLevel = WarmthLevel.LIGHT),
+            item(5, "Accessory", subcategoryName = "Watch"),
+        )
+        val warm = assembleAll(engineInput(candidates = wardrobe, weather = weather(tempLow = 22.0, tempHigh = 25.0)), emptySet())
+        assertTrue(warm.isNotEmpty())
+        warm.forEach { r -> assertTrue(r.items.none(Slots::isWarmthAccessory), "a warmth accessory on a warm day: ${r.key()}") }
+
+        val cold = assembleAll(engineInput(candidates = wardrobe, weather = weather(tempLow = 2.0, tempHigh = 6.0)), emptySet())
+        assertTrue(cold.any { r -> r.items.any(Slots::isWarmthAccessory) }, "cold results: ${cold.ids()}")
+        cold.forEach { r ->
+            assertTrue(r.items.count(Slots::isWarmthAccessory) <= 1, "two warmth accessories: ${r.key()}")
+        }
+        assertTrue(
+            cold.any { r -> r.items.any(Slots::isWarmthAccessory) && r.items.any { it.id == 5L } },
+            "a scarf and a watch together: ${cold.ids()}",
+        )
+    }
+
+    @Test
+    fun `occasion applies to the mid-layer but not to outerwear`() {
+        val work = EngineOccasion(1, "Work")
+        val input = engineInput(
+            candidates = listOf(
+                top(1, "Shirt", occasions = setOf(1L)),
+                top(2, "Sweater", WarmthLevel.MEDIUM, occasions = setOf(2L)),
+                top(3, "Cardigan", WarmthLevel.LIGHT),
+                item(4, "Bottom", subcategoryName = "Trousers", occasionIds = setOf(1L)),
+                item(5, "Outerwear", subcategoryName = "Coat", warmthLevel = WarmthLevel.WARM, occasionIds = setOf(2L)),
+            ),
+            weather = weather(tempLow = 5.0, tempHigh = 9.0),
+            occasion = work,
+        )
+        val results = assembleAll(input, setOf(OCCASION))
+        assertTrue(results.isNotEmpty())
+        results.forEach { r -> assertFalse(r.items.any { it.id == 2L }, "the off-occasion sweater: ${r.key()}") }
+        assertTrue(results.any { r -> r.items.any { it.id == 3L } && r.items.any { it.id == 1L } }, "cardigan over shirt: ${results.ids()}")
+        assertTrue(results.any { r -> r.items.any { it.id == 5L } }, "the coat is not occasion-filtered: ${results.ids()}")
+        assertMeetsAll(results, input, setOf(OCCASION))
+    }
+}

@@ -211,7 +211,8 @@ class OutfitRecommendationEngineTest {
         val items = listOf(
             item(id = 1, role = "Top"),
             item(id = 2, role = "Bottom"),
-            item(id = 3, role = "Outerwear", warmthLevel = WarmthLevel.WARM)
+            // LIGHT, since not-too-warm drops anything over need + 0.45 clo.
+            item(id = 3, role = "Outerwear", warmthLevel = WarmthLevel.LIGHT)
         )
         val input = engineInput(
             candidates = items,
@@ -219,8 +220,8 @@ class OutfitRecommendationEngineTest {
         )
         val result = engine.recommend(input, topN = 2)
         val comboWithOuter = result.single { combo -> combo.items.any { it.outfitRole == "Outerwear" } }
-        // mean score = 1.0; 0.75 clo over a need of 0: exp(-0.2 × 0.75)
-        assertEquals(exp(-0.15), comboWithOuter.score, 1e-9)
+        // mean score = 1.0; 0.25 clo over a need of 0: exp(-0.2 × 0.25)
+        assertEquals(exp(-0.05), comboWithOuter.score, 1e-9)
         assertEquals(setOf(1L, 2L), result.first().items.map { it.id }.toSet())
     }
 

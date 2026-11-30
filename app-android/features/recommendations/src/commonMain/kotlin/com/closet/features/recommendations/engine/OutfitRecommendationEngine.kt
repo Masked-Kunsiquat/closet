@@ -1,5 +1,6 @@
 package com.closet.features.recommendations.engine
 
+import com.closet.core.data.weather.WarmthLevel
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.daysUntil
 import kotlin.math.exp
@@ -19,8 +20,11 @@ import kotlin.random.Random
  * [TOP_N]; the ViewModel asks for 25 when AI curation is on.
  *
  * ### Pipeline (engine v2, #96: a per-core stochastic beam)
- * 1. Hard filter — wash status (dirty items only with [EngineInput.includeWash]) and the
- *    occasion for core items ([usable]).
+ * 1. Hard filter — wash status (dirty items only with [EngineInput.includeWash]; [usable]),
+ *    then the item-level part of the kept requirements ([Requirement]): under OCCASION a core
+ *    item (Top, Bottom, OnePiece, so also the mid-layer) must be tagged for the occasion or be
+ *    untagged; under NOT_TOO_WARM no HEAVY item when the high is at least
+ *    [Warmth.HEAVY_EXCLUDED_FROM_C].
  * 2. Per-item scoring — wear recency (only when [EngineInput.today] is set: worn ≤ 3 days ago
  *    × 0.90, ≥ 30 days ago × 1.05) × the season preference (× [OUT_OF_SEASON_ITEM] for an item
  *    tagged only for other seasons than [EngineInput.calendarSeason]; untagged items are neutral).
@@ -29,16 +33,24 @@ import kotlin.random.Random
  *    this session after unshown ones) and drop near-identical items: one per (color +
  *    subcategory) within a role. There is no per-role cap.
  * 4. Cores — every Top × Bottom pair and every OnePiece, each scored with the outfit formula
- *    (step 7) on its own items, without the situational terms still undecided (below).
+ *    (step 7) on its own items, without the situational terms still undecided (below). Cores
+ *    that cannot meet the kept requirements whatever the slots add are dropped, then
  *    [selectTopK] picks [CORE_BEAM] of them; cores of already-shown (excluded) combos rank
  *    after unshown ones.
  * 5. Per-core extension — each picked core goes separately through the optional slots in the
- *    order outerwear → footwear → accessory, skipping roles with no candidates. Every slot
- *    offers "none" plus every candidate of that role; each partial outfit is scored with the
- *    same outfit formula on the items chosen so far, and [selectTopK] keeps [BEAM_PER_CORE]
- *    partials per core after each slot. The warmth fit applies once outerwear is decided
- *    (from the start when the wardrobe has none), so a complete outfit gets exactly the full
- *    formula.
+ *    order mid-layer → outerwear → footwear → warmth accessory → accessory, skipping slots with
+ *    no candidates. Every slot offers "none" plus its candidates: the mid-layer ([Slots.isMidLayer]
+ *    Tops) only over a base top ([Slots.isBaseTop]), and it counts as a core item; the warmth
+ *    accessory ([Slots.isWarmthAccessory]) only when the day needs warmth; the general accessory
+ *    never a warmth accessory; under FOOTWEAR the footwear slot has no "none". Before each
+ *    selection, partials that can no longer meet the kept requirements are dropped (no shoes or
+ *    rain gear left to add, insulation that cannot reach the need with the warmest remaining
+ *    options, or already over need + [Warmth.NOT_TOO_WARM_MARGIN_CLO]), so every complete outfit
+ *    meets every kept requirement ([meetsAll]). Each partial is scored with the outfit formula
+ *    on the items chosen so far, and [selectTopK] keeps [BEAM_PER_CORE] partials per core after
+ *    each slot. The warmth fit applies once every warmth slot (mid-layer, outerwear, warmth
+ *    accessory) is decided, each relaxed term once its slots are, so a complete outfit gets
+ *    exactly the full formula.
  *    Holding the beam per core keeps one dominant core from crowding the others out.
  * 6. Exclusion inside the search — at the last non-empty slot (or on the cores themselves
  *    when there is no optional slot), outfits whose [key] is in `exclude` (already shown this
@@ -68,7 +80,7 @@ import kotlin.random.Random
  *      no temperature); × [RELAXED_PREFERENCE] per relaxed footwear or rain requirement the
  *      outfit does not meet; × [DIRTY_OUTFIT] when any item is not clean.
  * 8. Final pick — [selectTopK] orders all complete outfits; then diversity: take outfits
- *    greedily, skipping any whose core (Top + Bottom, or OnePiece) is already picked or was in
+ *    greedily, skipping any whose core (Top + Bottom with any mid-layer, or OnePiece) is already picked or was in
  *    an excluded combo, and fill the remaining slots from the skipped ones in order.
  * 9. Widening — when exclusion leaves fewer than `topN`, [CORE_BEAM] and [BEAM_PER_CORE]
  *    double, up to [MAX_WIDENED_CORE_BEAM] and [MAX_WIDENED_BEAM_PER_CORE].
@@ -107,6 +119,10 @@ class OutfitRecommendationEngine private constructor(
         internal const val RELAXED_PREFERENCE = 0.85
         /** Applied to an outfit with any item that is not clean (only reachable with the wash included). */
         internal const val DIRTY_OUTFIT = 0.80
+        /** Tolerance for clo sums against the need (sums of decimal clo values are inexact). */
+        private const val CLO_EPSILON = 1e-9
+        /** The slots whose items add insulation; the warmth fit waits until all are decided. */
+        private val WARMTH_SLOTS = setOf(SlotKind.MID_LAYER, SlotKind.OUTERWEAR, SlotKind.WARMTH_ACCESSORY)
         /** A season tag that matches every calendar season. */
         private const val ALL_SEASON = "All Season"
 
@@ -222,7 +238,13 @@ class OutfitRecommendationEngine private constructor(
         require(topN >= 0) { "topN must be >= 0, was $topN" }
         var coreBeam = CORE_BEAM
         var beamPerCore = BEAM_PER_CORE
-        var result = assemble(input, topN, exclude, jitter, coreBeam, beamPerCore)
+        // Until relaxation exists (#147, Task 5) every active requirement is kept, which may
+        // return fewer outfits; both relaxed flags are false.
+        val plan = planDay(input)
+        val kept = plan.active
+        val context = StageTwoContext(plan.warmthNeedClo, false, false)
+        fun assembleAtBeams() = assemble(input, topN, exclude, jitter, coreBeam, beamPerCore, plan, kept, context)
+        var result = assembleAtBeams()
         // Widening: expands the beams if the result is short of topN (e.g. from exclusions or high topN).
         while (
             result.size < topN &&
@@ -230,7 +252,7 @@ class OutfitRecommendationEngine private constructor(
         ) {
             coreBeam = minOf(coreBeam * 2, MAX_WIDENED_CORE_BEAM)
             beamPerCore = minOf(beamPerCore * 2, MAX_WIDENED_BEAM_PER_CORE)
-            result = assemble(input, topN, exclude, jitter, coreBeam, beamPerCore)
+            result = assembleAtBeams()
         }
         return result
     }
@@ -238,7 +260,9 @@ class OutfitRecommendationEngine private constructor(
     /**
      * Steps 1–8 at fixed beam sizes (no widening): prepare the candidates, pick [coreBeam] cores,
      * extend each one separately through the optional slots keeping [beamPerCore] partials,
-     * then pick the page. Internal so tests can run the search without widening.
+     * then pick the page. Every returned outfit meets every requirement in [kept] for the day
+     * [plan]; [context] is stage 2's view of the day. Internal so tests can run the search
+     * without widening.
      */
     internal fun assemble(
         input: EngineInput,
@@ -247,10 +271,14 @@ class OutfitRecommendationEngine private constructor(
         random: Random?,
         coreBeam: Int,
         beamPerCore: Int,
+        plan: DayPlan = DayPlan.NONE,
+        kept: Set<Requirement> = emptySet(),
+        context: StageTwoContext = StageTwoContext.NEUTRAL,
     ): List<OutfitCombo> {
         if (topN == 0) return emptyList()
-        // 1. Hard filter: wash status, and the occasion for core items
-        val safeItems = input.candidates.filter { usable(it, input) }
+        // 1. Hard filter: wash status, then the item-level part of the kept requirements
+        //    (occasion on core items, no heavy items on a hot day).
+        val safeItems = input.candidates.filter { usable(it, input) && allowedToday(it, plan, kept) }
         if (safeItems.isEmpty()) return emptyList()
 
         // 2. Score each item individually
@@ -272,22 +300,36 @@ class OutfitRecommendationEngine private constructor(
                     }
                     .deduplicateByColorAndSubcategory()
             }
-        // Only roles with candidates are slots, so the last selection (where exclusion applies)
+        // Only slots with options take part, so the last selection (where exclusion applies)
         // is the last slot that really decides something.
-        val optionalSlots = listOf(ROLE_OUTERWEAR, ROLE_FOOTWEAR, ROLE_ACCESSORY)
-            .filter { byRole[it].orEmpty().isNotEmpty() }
-        // Warmth fit once Outerwear is decided (or there is none to decide), so cores and
-        // partials are not judged short of a layer still to come. With every slot decided this
-        // is exactly the full outfit formula. Until relaxation exists both relaxed flags are false.
-        val fullContext = StageTwoContext(planDay(input).warmthNeedClo, false, false)
-        val score = { items: List<EngineItem>, decided: Set<String> ->
+        val accessories = byRole[ROLE_ACCESSORY].orEmpty()
+        val warmthNeeded = (plan.warmthNeedClo ?: 0.0) > 0.0
+        val slots = listOf(
+            Slot(SlotKind.MID_LAYER, byRole[ROLE_TOP].orEmpty().filter(Slots::isMidLayer)),
+            Slot(SlotKind.OUTERWEAR, byRole[ROLE_OUTERWEAR].orEmpty()),
+            Slot(SlotKind.FOOTWEAR, byRole[ROLE_FOOTWEAR].orEmpty(), noneAllowed = Requirement.FOOTWEAR !in kept),
+            Slot(
+                SlotKind.WARMTH_ACCESSORY,
+                if (warmthNeeded) accessories.filter(Slots::isWarmthAccessory) else emptyList(),
+            ),
+            Slot(SlotKind.ACCESSORY, accessories.filterNot(Slots::isWarmthAccessory)),
+        ).filter { it.options.isNotEmpty() }
+
+        // Stage 2's context applies term by term once the slots it reads are decided, so a
+        // partial is not judged short of a layer still to come: the warmth fit once every warmth
+        // slot (mid-layer, outerwear, warmth accessory) is decided, each relaxed term once its
+        // slots are. A complete outfit is scored with exactly `context`.
+        fun contextFor(remaining: List<Slot>): StageTwoContext = StageTwoContext(
+            warmthNeedClo = if (remaining.none { it.kind in WARMTH_SLOTS }) context.warmthNeedClo else null,
+            relaxedFootwearPreferred = context.relaxedFootwearPreferred &&
+                remaining.none { it.kind == SlotKind.FOOTWEAR },
+            relaxedRainPreferred = context.relaxedRainPreferred &&
+                remaining.none { it.kind == SlotKind.OUTERWEAR || it.kind == SlotKind.FOOTWEAR },
+        )
+        val score = { items: List<EngineItem>, remaining: List<Slot> ->
             scoreCombo(
                 items, itemScores,
-                context = if (ROLE_OUTERWEAR in decided || ROLE_OUTERWEAR !in optionalSlots) {
-                    fullContext
-                } else {
-                    StageTwoContext.NEUTRAL
-                },
+                context = contextFor(remaining),
                 coWear = input.coWear,
                 itemNeighbors = input.itemNeighbors,
                 subcategoryCoWear = input.subcategoryCoWear,
@@ -299,21 +341,20 @@ class OutfitRecommendationEngine private constructor(
             selectTopK(candidates, { it.score }, k, random, TEMPERATURE, tieBreak)
 
         // 4. Cores: Top × Bottom pairs, then OnePieces; shown cores rank after unshown ones.
-        //    With no optional slot a core is a complete outfit, so exclusion applies here.
-        val excludeCores = optionalSlots.isEmpty() && exclude.isNotEmpty()
+        //    With no optional slot a core is a complete outfit, so exclusion applies here. A core
+        //    that cannot meet the kept requirements whatever the slots add is dropped before the
+        //    selection, so it never takes a beam place.
+        val excludeCores = slots.isEmpty() && exclude.isNotEmpty()
         val cores = mutableListOf<Scored>()
+        fun addCore(items: List<EngineItem>) {
+            if (excludeCores && items.idSet() in exclude) return
+            if (!feasible(items, plan, kept, slots)) return
+            cores.add(Scored(items, score(items, slots)))
+        }
         for (top in byRole[ROLE_TOP].orEmpty()) {
-            for (bottom in byRole[ROLE_BOTTOM].orEmpty()) {
-                val items = listOf(top, bottom)
-                if (excludeCores && items.idSet() in exclude) continue
-                cores.add(Scored(items, score(items, emptySet())))
-            }
+            for (bottom in byRole[ROLE_BOTTOM].orEmpty()) addCore(listOf(top, bottom))
         }
-        for (piece in byRole[ROLE_ONEPIECE].orEmpty()) {
-            val items = listOf(piece)
-            if (excludeCores && items.idSet() in exclude) continue
-            cores.add(Scored(items, score(items, emptySet())))
-        }
+        for (piece in byRole[ROLE_ONEPIECE].orEmpty()) addCore(listOf(piece))
         if (cores.isEmpty()) return emptyList()
         val shownCores = excludedCores(exclude, input)
         val (unshownCores, seenCores) = cores.partition { it.items.idSet() !in shownCores }
@@ -321,21 +362,22 @@ class OutfitRecommendationEngine private constructor(
             if (picked.size >= coreBeam) picked else picked + select(seenCores, coreBeam - picked.size)
         }
 
-        // 5–6. Extend each core on its own beam through the non-empty optional slots; drop
-        //      excluded keys before the last slot's selection.
+        // 5–6. Extend each core on its own beam through the slots; drop partials that can no
+        //      longer meet the kept requirements, and excluded keys at the last slot, before
+        //      each selection.
         val complete = mutableListOf<Scored>()
         for (core in pickedCores) {
             var partials = listOf(core)
-            optionalSlots.forEachIndexed { index, role ->
-                val options: List<EngineItem?> = listOf(null) + byRole[role].orEmpty()
-                val isLast = index == optionalSlots.lastIndex
-                val decided = optionalSlots.subList(0, index + 1).toSet()
-                val extended = ArrayList<Scored>(partials.size * options.size)
+            slots.forEachIndexed { index, slot ->
+                val isLast = index == slots.lastIndex
+                val remaining = slots.subList(index + 1, slots.size)
+                val extended = ArrayList<Scored>(partials.size * (slot.options.size + 1))
                 for (partial in partials) {
-                    for (option in options) {
+                    for (option in slot.optionsFor(partial.items)) {
                         val items = if (option == null) partial.items else partial.items + option
                         if (isLast && exclude.isNotEmpty() && items.idSet() in exclude) continue
-                        extended.add(Scored(items, score(items, decided)))
+                        if (!feasible(items, plan, kept, remaining)) continue
+                        extended.add(Scored(items, score(items, remaining)))
                     }
                 }
                 partials = select(extended, beamPerCore)
@@ -351,6 +393,88 @@ class OutfitRecommendationEngine private constructor(
 
     /** A (partial) outfit and its un-noised outfit score. */
     private class Scored(val items: List<EngineItem>, val score: Double)
+
+    // -------------------------------------------------------------------------
+    // Requirements and slots
+    // -------------------------------------------------------------------------
+
+    /**
+     * True when [items] meets every requirement in [kept] for the day [plan]. Every complete
+     * outfit [assemble] returns does; internal so tests can assert it.
+     */
+    internal fun meetsAll(items: List<EngineItem>, plan: DayPlan, kept: Set<Requirement>): Boolean =
+        feasible(items, plan, kept, remaining = emptyList())
+
+    /**
+     * True when the (partial) outfit [items] can still meet every requirement in [kept] once the
+     * [remaining] slots are decided: shoes and rain gear can still come from a remaining slot that
+     * offers them, and the insulation can still reach the need with the warmest option of each
+     * remaining slot (the mid-layer only over a base top). Insulation only grows as slots are
+     * filled, so an outfit already too warm stays too warm.
+     */
+    private fun feasible(
+        items: List<EngineItem>,
+        plan: DayPlan,
+        kept: Set<Requirement>,
+        remaining: List<Slot>,
+    ): Boolean {
+        if (kept.isEmpty()) return true
+        val clo = Warmth.outfitClo(items)
+        val need = plan.warmthNeedClo
+        return kept.all { requirement ->
+            when (requirement) {
+                Requirement.OCCASION, Requirement.NOT_TOO_WARM ->
+                    items.all { allowedToday(it, plan, setOf(requirement)) } &&
+                        (requirement == Requirement.OCCASION || need == null ||
+                            clo <= need + Warmth.NOT_TOO_WARM_MARGIN_CLO + CLO_EPSILON)
+                Requirement.FOOTWEAR ->
+                    items.any { it.outfitRole == ROLE_FOOTWEAR } || remaining.any { it.kind == SlotKind.FOOTWEAR }
+                Requirement.WARMTH -> need == null ||
+                    clo + remaining.sumOf { if (it.availableTo(items)) it.maxClo else 0.0 } >= need - CLO_EPSILON
+                Requirement.RAIN -> items.any { it.isRainGear() } || remaining.any { it.offersRainGear }
+            }
+        }
+    }
+
+    /**
+     * The item-level part of the kept requirements: under OCCASION a core item (Top, Bottom,
+     * OnePiece, and so the mid-layer) must be tagged for the day's occasion or have no occasion
+     * tags; under NOT_TOO_WARM no HEAVY item on a day whose high is at least
+     * [Warmth.HEAVY_EXCLUDED_FROM_C].
+     */
+    private fun allowedToday(item: EngineItem, plan: DayPlan, kept: Set<Requirement>): Boolean {
+        if (Requirement.OCCASION in kept && item.outfitRole in CORE_ROLES) {
+            val occasion = plan.occasion
+            if (occasion != null && item.occasionIds.isNotEmpty() && occasion.id !in item.occasionIds) return false
+        }
+        if (Requirement.NOT_TOO_WARM in kept && item.warmthLevel == WarmthLevel.HEAVY) {
+            val highC = plan.highC
+            if (highC != null && highC >= Warmth.HEAVY_EXCLUDED_FROM_C) return false
+        }
+        return true
+    }
+
+    private enum class SlotKind { MID_LAYER, OUTERWEAR, FOOTWEAR, WARMTH_ACCESSORY, ACCESSORY }
+
+    /**
+     * One optional slot and its candidates. A partial takes "none" (unless [noneAllowed] is false)
+     * or one candidate; the mid-layer is offered only over a base top, never as the core top.
+     */
+    private class Slot(val kind: SlotKind, val options: List<EngineItem>, val noneAllowed: Boolean = true) {
+        val maxClo: Double = options.maxOfOrNull { Warmth.clo(it.warmthLevel) } ?: 0.0
+        val offersRainGear: Boolean = options.any { it.isRainGear() }
+
+        fun availableTo(items: List<EngineItem>): Boolean =
+            kind != SlotKind.MID_LAYER || items.any(Slots::isBaseTop)
+
+        fun optionsFor(items: List<EngineItem>): List<EngineItem?> {
+            val none: List<EngineItem?> = if (noneAllowed) listOf(null) else emptyList()
+            if (!availableTo(items)) return none
+            if (kind != SlotKind.MID_LAYER) return none + options
+            val coreTop = items.first { it.outfitRole == ROLE_TOP }
+            return none + options.filter { it.id != coreTop.id }
+        }
+    }
 
     private fun List<EngineItem>.idSet(): Set<Long> = mapTo(HashSet(size)) { it.id }
 
@@ -369,7 +493,7 @@ class OutfitRecommendationEngine private constructor(
     // -------------------------------------------------------------------------
 
     /**
-     * Greedily takes combos from [sorted] whose core (Top + Bottom IDs, or the OnePiece ID)
+     * Greedily takes combos from [sorted] whose core ([core]: Top(s) + Bottom IDs, or the OnePiece ID)
      * has not been picked yet and is not in [shownCores] (cores of combos already shown this
      * session), up to [topN]. If that yields fewer than [topN], the remaining slots are filled
      * from the skipped combos in their sorted order, so no valid outfit is dropped just for
@@ -399,15 +523,11 @@ class OutfitRecommendationEngine private constructor(
     // -------------------------------------------------------------------------
 
     /**
-     * An item is usable when it is clean (or the wash is included) and, for a Top, Bottom or
-     * OnePiece under a requested occasion, it is tagged for that occasion or has no occasion tags.
+     * An item is usable when it is clean, or the wash is included. The occasion is a requirement
+     * ([Requirement.OCCASION]), applied in [assemble] only while it is kept.
      */
-    private fun usable(item: EngineItem, input: EngineInput): Boolean {
-        if (!item.isClean && !input.includeWash) return false
-        val occasion = input.occasion ?: return true
-        if (item.outfitRole !in CORE_ROLES) return true
-        return item.occasionIds.isEmpty() || occasion.id in item.occasionIds
-    }
+    private fun usable(item: EngineItem, input: EngineInput): Boolean =
+        item.isClean || input.includeWash
 
     // -------------------------------------------------------------------------
     // Step 2 — Per-item suitability scoring
@@ -622,7 +742,7 @@ class OutfitRecommendationEngine private constructor(
     }
 }
 
-/** The combo's core: its Top + Bottom IDs, or its OnePiece ID. Two combos with the same core
+/** The combo's core: its Top (and mid-layer) + Bottom IDs, or its OnePiece ID. Two combos with the same core
  *  differ only in outerwear, footwear or accessories. */
 internal fun OutfitCombo.core(): Set<Long> =
     items

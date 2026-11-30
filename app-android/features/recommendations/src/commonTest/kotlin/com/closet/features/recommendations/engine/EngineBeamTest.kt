@@ -81,7 +81,7 @@ class EngineBeamTest {
     /**
      * One core (1 + 2), eight shoes and no accessories. Shoes 3-6 were last worn 40 days ago
      * (x 1.05), shoes 7-10 ten days ago (x 1.0), so the core's footwear beam is exactly shoes 3-6
-     * (no shoes, and shoes 7-10, score 1.0).
+     * (shoes 7-10 score 1.0; shoes are required, so "no shoes" is not an option).
      */
     private val staleShoesInput = engineInput(
         candidates = listOf(item(id = 1, role = "Top"), item(id = 2, role = "Bottom")) +
@@ -91,12 +91,18 @@ class EngineBeamTest {
         today = today,
     )
 
-    private fun assembleAtBase(input: EngineInput, topN: Int, exclude: Set<Set<Long>>) =
-        engine.assemble(
+    /** [OutfitRecommendationEngine.recommend]'s search without widening: the same plan, kept set and context. */
+    private fun assembleAtBase(input: EngineInput, topN: Int, exclude: Set<Set<Long>>): List<OutfitCombo> {
+        val plan = planDay(input)
+        return engine.assemble(
             input, topN = topN, exclude = exclude, random = null,
             coreBeam = OutfitRecommendationEngine.CORE_BEAM,
             beamPerCore = OutfitRecommendationEngine.BEAM_PER_CORE,
+            plan = plan,
+            kept = plan.active,
+            context = StageTwoContext(plan.warmthNeedClo, false, false),
         )
+    }
 
     @Test
     fun `with no accessories exclusion applies at the footwear step`() {
@@ -134,9 +140,10 @@ class EngineBeamTest {
     fun `widening rescues a page the base beam leaves short`() {
         val ranked = assembleAtBase(distinctShoesInput, topN = 10, exclude = emptySet())
         assertEquals(ranked.size, ranked.map { it.score }.toSet().size, "scores are distinct")
-        val shown = ranked.take(2).map { it.key() }.toSet()
+        val shown = ranked.take(1).map { it.key() }.toSet()
 
-        // 7 outfits (none + 6 shoes) minus 2 shown leaves 5, but one core's base beam holds 4.
+        // Shoes are required (the wardrobe has some), so 6 outfits minus 1 shown leaves 5, but
+        // one core's base beam holds 4.
         val base = assembleAtBase(distinctShoesInput, topN = 5, exclude = shown)
         assertEquals(4, base.size, "the base beam is short")
 

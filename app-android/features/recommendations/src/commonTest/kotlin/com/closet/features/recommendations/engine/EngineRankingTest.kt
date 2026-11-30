@@ -150,11 +150,13 @@ class EngineRankingTest {
 
     @Test
     fun `excluding the top combo key drops it and promotes the next best`() {
-        // Red with Forest Green shoes is complementary (× 1.05), so the shod outfit leads.
+        // Red with Forest Green shoes is complementary (× 1.05), so that outfit leads the
+        // untagged shoes' (shoes are required, since the wardrobe has some).
         val items = listOf(
             item(id = 1, role = "Top").inColors("Red"),
             item(id = 2, role = "Bottom"),
-            item(id = 3, role = "Footwear").inColors("Forest Green")
+            item(id = 3, role = "Footwear").inColors("Forest Green"),
+            item(id = 4, role = "Footwear"),
         )
         val input = engineInput(candidates = items)
         val best = engine.recommend(input).first()
@@ -162,7 +164,7 @@ class EngineRankingTest {
 
         val result = engine.recommend(input, exclude = setOf(best.key()))
         assertFalse(result.any { it.key() == best.key() })
-        assertEquals(setOf(1L, 2L), result.first().key())
+        assertEquals(setOf(1L, 2L, 4L), result.first().key())
     }
 
     @Test
@@ -221,11 +223,11 @@ class EngineRankingTest {
 
     @Test
     fun `empty exclude keeps the pre-change ordering`() {
-        // All six outfits tie at 1.0, so the build order decides: distinct cores first, then fill.
+        // Shoes are required (the wardrobe has some), so four outfits remain. They tie at 1.0,
+        // so the build order decides: distinct cores first, then fill.
         val input = engineInput(candidates = diversityItems)
         val expected = listOf(
-            setOf(1L, 3L), setOf(2L, 3L), setOf(1L, 3L, 4L),
-            setOf(1L, 3L, 5L), setOf(2L, 3L, 4L), setOf(2L, 3L, 5L)
+            setOf(1L, 3L, 4L), setOf(2L, 3L, 4L), setOf(1L, 3L, 5L), setOf(2L, 3L, 5L)
         )
         assertEquals(expected, engine.recommend(input, topN = 6).map { it.key() })
         assertEquals(expected, engine.recommend(input, topN = 6, exclude = emptySet()).map { it.key() })
@@ -238,7 +240,7 @@ class EngineRankingTest {
     // Diversity — no two results share a core, then fill
     // =========================================================================
 
-    /** 2 tops × 1 bottom, plus 2 footwear → 2 cores, 6 combos. */
+    /** 2 tops × 1 bottom, plus 2 footwear → 2 cores, 4 combos (shoes are required). */
     private val diversityItems = listOf(
         item(id = 1, role = "Top"),
         item(id = 2, role = "Top"),
@@ -276,7 +278,7 @@ class EngineRankingTest {
         val plain = engine.recommend(input, topN = 6).associate { it.key() to it.score }
         val jittered = engine.recommend(input, topN = 6, jitter = Random(42))
             .associate { it.key() to it.score }
-        assertEquals(6, plain.size)
+        assertEquals(4, plain.size, "shoes are required, so 2 cores x 2 shoes")
         assertEquals(plain, jittered)
     }
 
