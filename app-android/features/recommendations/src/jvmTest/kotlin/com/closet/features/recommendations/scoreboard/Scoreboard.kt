@@ -25,13 +25,14 @@ data class CheckRate(val fails: Int, val applicable: Int)
  * A day's *core* is its items whose fixture category is in [Scoreboard.CORE_ROLES] (Tops, Bottoms,
  * Dresses & Jumpsuits).
  *
- * @property hitsAt10 evaluation days on which some top-10 combo's core is a subset of the worn core.
- *   Subset, not equality: the scoreboard counts every Tops item as core, whereas the app's core is
- *   one Top + one Bottom, or one OnePiece, and the app can suggest a mid-layer over a base top (a
- *   suggestion of shirt + cardigan + trousers then has three scoreboard core items). A worn core of
- *   a shirt under a sweater plus chinos can never be an engine core, and the rule counts the
- *   engine's shirt + chinos (or sweater + chinos) as a hit. [layeredCoreDays] shows how
- *   often that generosity can apply.
+ * @property hitsAt10 evaluation days on which some top-10 combo's hit core ([Scoreboard.hitCore]) is
+ *   a subset of the worn core. Subset, not equality: the scoreboard counts every Tops item as core,
+ *   whereas the app's core is one Top + one Bottom, or one OnePiece. A worn core of a shirt under a
+ *   sweater plus chinos can never be an engine core, and the rule counts the engine's shirt + chinos
+ *   (or sweater + chinos) as a hit. [layeredCoreDays] shows how often that generosity can apply.
+ *   The app can also suggest a mid-layer over a base top; the hit core drops that mid-layer, so a
+ *   suggested shirt + cardigan + trousers hits a worn shirt + trousers (owner decision: the layer
+ *   is warmth, not a different outfit).
  * @property layeredCoreDays evaluation days whose worn core cannot be an engine core: more than one
  *   Top, more than one Bottom, or a OnePiece together with a Top or a Bottom.
  * @property unreachableCoreDays evaluation days whose worn core can never be a hit: it has no Top +
@@ -103,6 +104,24 @@ object Scoreboard {
     /** The fixture categories whose items form a core; they map to the app's Top, Bottom and OnePiece roles. */
     internal val CORE_ROLES = setOf(Checks.TOPS, Checks.BOTTOMS, Checks.ONE_PIECE)
 
+    /**
+     * Tops subcategories worn as a mid-layer over another top. The scoreboard's own list, kept
+     * independent of the engine's.
+     */
+    private val MID_LAYER_SUBCATEGORIES = setOf("Sweater", "Cardigan", "Hoodie", "Sweatshirt")
+
+    /**
+     * A suggestion's core for the hit rule: its [CORE_ROLES] item keys, minus any mid-layer
+     * ([MID_LAYER_SUBCATEGORIES]) Tops item when the suggestion has another Tops item. A sweater
+     * worn as the only top stays.
+     */
+    internal fun hitCore(items: List<FixtureItem>): Set<String> {
+        val core = items.filter { it.category in CORE_ROLES }
+        val tops = core.filter { it.category == Checks.TOPS }
+        fun isMidLayer(item: FixtureItem) = item.category == Checks.TOPS && item.subcategory in MID_LAYER_SUBCATEGORIES
+        return core.filterNot { isMidLayer(it) && tops.any { other -> other !== it } }.mapTo(LinkedHashSet()) { it.key }
+    }
+
     /** [engine] defaults to production's; the sensitivity check passes one with colour harmony off. */
     suspend fun run(
         persona: Persona,
@@ -150,10 +169,11 @@ object Scoreboard {
      * (`topN = 10`), each with a new `Random` seeded by the date. An empty page is a no-results day:
      * a miss, with every check N/A.
      *
-     * A hit means some top-10 combo's core (its [CORE_ROLES] items) is a non-empty subset of the core
-     * the persona actually wore. Subset, not equality, because the app's core is one Top + one
-     * Bottom, or one OnePiece, while a persona may layer two Tops (a shirt under a sweater). Such a
-     * day is also flagged [DayEvaluation.layeredCore], so the report shows how often this applies.
+     * A hit means some top-10 combo's [hitCore] (its [CORE_ROLES] items, without a mid-layer over
+     * another top) is a non-empty subset of the core the persona actually wore. Subset, not
+     * equality, because the app's core is one Top + one Bottom, or one OnePiece, while a persona
+     * may layer two Tops (a shirt under a sweater). Such a day is also flagged
+     * [DayEvaluation.layeredCore], so the report shows how often this applies.
      */
     internal suspend fun evaluateDay(
         db: ClothingDatabase,
@@ -212,7 +232,9 @@ object Scoreboard {
         val onePieces = wornCategories.count { it == Checks.ONE_PIECE }
         val layered = tops > 1 || bottoms > 1 || (onePieces > 0 && tops + bottoms > 0)
         val unreachable = !(tops > 0 && bottoms > 0) && onePieces == 0
-        val hit = top10.any { combo -> core(combo).let { it.isNotEmpty() && wornCore.containsAll(it) } }
+        val hit = top10.any { combo ->
+            hitCore(combo.map(byKey::getValue)).let { it.isNotEmpty() && wornCore.containsAll(it) }
+        }
 
         val ctx = CheckContext(persona, day, requestedOccasion, yesterdayWornKeys)
         val outcomes = HashMap<CheckId, MutableList<Outcome>>()

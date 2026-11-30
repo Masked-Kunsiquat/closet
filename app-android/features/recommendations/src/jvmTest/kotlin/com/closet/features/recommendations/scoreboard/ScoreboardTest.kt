@@ -117,6 +117,18 @@ class ScoreboardTest {
     }
 
     @Test
+    fun `the hit core drops a mid-layer over another top`() {
+        val byKey = MiniPersona.build().items.associateBy { it.key }
+        fun hitCore(vararg keys: String) = Scoreboard.hitCore(keys.map(byKey::getValue))
+        // A suggested sweater over a shirt hits a worn shirt + chinos.
+        assertEquals(setOf("white-oxford", "navy-chinos"), hitCore("white-oxford", "grey-sweater", "navy-chinos", "dress-shoes"))
+        // A sweater worn as the only top stays in the core.
+        assertEquals(setOf("grey-sweater", "navy-chinos"), hitCore("grey-sweater", "navy-chinos"))
+        // Two base tops both stay.
+        assertEquals(setOf("white-oxford", "blue-tee", "navy-chinos"), hitCore("white-oxford", "blue-tee", "navy-chinos"))
+    }
+
+    @Test
     fun `a worn core without a top and bottom pair is unreachable and a miss`() = runTest(timeout = 5.minutes) {
         val persona = MiniPersona.build()
         ScoreboardDatabase().use { env ->

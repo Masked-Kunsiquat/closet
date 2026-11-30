@@ -13,13 +13,14 @@ package com.closet.features.recommendations.scoreboard
  */
 object Baseline {
     /**
-     * Recorded 2026-11-30 on engine commit b7005a3b (#147, the two-stage engine): the five curated personas, a year each
+     * Recorded 2026-11-30 on engine commit d2a226ca (#147, the two-stage engine with the owner's calibration: warm
+     * afternoons soften warmth, trench coats are rain-ready, the hit rule ignores a mid-layer over a base top): the five curated personas, a year each
      * from 2025-01-06, default taste weights (learned taste paused), neighbour backoff off (#149).
      * Re-record in the PR that intends to move a metric, with before and after numbers.
      */
     val byPersona: Map<String, PersonaResult> = mapOf(
         "office-commuter-menswear" to PersonaResult(
-            persona = "office-commuter-menswear", evaluatedDays = 68, hitsAt10 = 47,
+            persona = "office-commuter-menswear", evaluatedDays = 68, hitsAt10 = 49,
             noResultDays = 0, layeredCoreDays = 18, unreachableCoreDays = 0,
             savedShare = 0.32,
             checks = mapOf(
@@ -30,23 +31,23 @@ object Baseline {
                 CheckId.FORMALITY to CheckRate(0, 204),
                 CheckId.CLEAN to CheckRate(0, 204),
                 CheckId.NO_DOUBLED_SLOTS to CheckRate(0, 204),
-                CheckId.THREE_DIFFER to CheckRate(1, 68),
+                CheckId.THREE_DIFFER to CheckRate(0, 68),
                 CheckId.NOT_ON_REPEAT to CheckRate(0, 132),
             ),
         ),
         "office-commuter-womenswear" to PersonaResult(
-            persona = "office-commuter-womenswear", evaluatedDays = 71, hitsAt10 = 42,
+            persona = "office-commuter-womenswear", evaluatedDays = 71, hitsAt10 = 49,
             noResultDays = 0, layeredCoreDays = 17, unreachableCoreDays = 0,
             savedShare = 0.30434782608695654,
             checks = mapOf(
                 CheckId.COMPLETE to CheckRate(0, 213),
-                CheckId.WARM_ENOUGH to CheckRate(60, 174),
+                CheckId.WARM_ENOUGH to CheckRate(57, 174),
                 CheckId.NOT_TOO_WARM to CheckRate(0, 72),
                 CheckId.RAIN_READY to CheckRate(0, 33),
                 CheckId.FORMALITY to CheckRate(0, 213),
                 CheckId.CLEAN to CheckRate(0, 213),
                 CheckId.NO_DOUBLED_SLOTS to CheckRate(0, 213),
-                CheckId.THREE_DIFFER to CheckRate(7, 71),
+                CheckId.THREE_DIFFER to CheckRate(8, 71),
                 CheckId.NOT_ON_REPEAT to CheckRate(0, 153),
             ),
         ),
@@ -62,12 +63,12 @@ object Baseline {
                 CheckId.FORMALITY to CheckRate(7, 192),
                 CheckId.CLEAN to CheckRate(0, 192),
                 CheckId.NO_DOUBLED_SLOTS to CheckRate(0, 192),
-                CheckId.THREE_DIFFER to CheckRate(4, 64),
+                CheckId.THREE_DIFFER to CheckRate(5, 64),
                 CheckId.NOT_ON_REPEAT to CheckRate(0, 126),
             ),
         ),
         "mix-and-matcher-womenswear" to PersonaResult(
-            persona = "mix-and-matcher-womenswear", evaluatedDays = 73, hitsAt10 = 44,
+            persona = "mix-and-matcher-womenswear", evaluatedDays = 73, hitsAt10 = 43,
             noResultDays = 0, layeredCoreDays = 2, unreachableCoreDays = 0,
             savedShare = 0.06896551724137931,
             checks = mapOf(
