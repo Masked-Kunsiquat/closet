@@ -76,6 +76,13 @@ object Warmth {
     /** Spare insulation (clo) over the need before an outfit counts as too warm. */
     const val NOT_TOO_WARM_MARGIN_CLO = 0.45
 
+    /**
+     * WARMTH is a requirement only when the day's high is below this (C). Owner decision: a cool
+     * morning with a hot afternoon shouldn't force a layer, so on such a day the warmth fit only
+     * ranks a layer higher. Tunable.
+     */
+    const val WARMTH_REQUIRED_BELOW_HIGH_C = 24.0
+
     /** Heavy items are excluded when the unadjusted high is at least this (C). */
     const val HEAVY_EXCLUDED_FROM_C = 22.0
 
@@ -104,7 +111,8 @@ object Slots {
 
 /**
  * The day's requirements, triggered by what the user owns (clean or dirty), not by what is clean
- * today. Warmth, rain and not-too-warm follow the day's low. "Windy" reuses
+ * today. Warmth, rain and not-too-warm follow the day's low, but WARMTH is a requirement only when
+ * the high is below [Warmth.WARMTH_REQUIRED_BELOW_HIGH_C]. "Windy" reuses
  * [EngineWeather.isWindy].
  */
 fun planDay(input: EngineInput): DayPlan {
@@ -122,7 +130,10 @@ fun planDay(input: EngineInput): DayPlan {
     val need = Warmth.need(weather)
     if (weather != null && lowC != null) {
         active += Requirement.NOT_TOO_WARM
-        if (need != null && need > 0.0 && ownedWarmthBound(owned) >= need) active += Requirement.WARMTH
+        val coolAfternoon = highC == null || highC < Warmth.WARMTH_REQUIRED_BELOW_HIGH_C
+        if (need != null && need > 0.0 && coolAfternoon && ownedWarmthBound(owned) >= need) {
+            active += Requirement.WARMTH
+        }
         if (weather.isRaining && Warmth.effectiveLowC(lowC, weather.isWindy) < Warmth.RAIN_BELOW_LOW_C &&
             owned.any { it.rainReady && (it.outfitRole == "Outerwear" || it.outfitRole == "Footwear") }
         ) {

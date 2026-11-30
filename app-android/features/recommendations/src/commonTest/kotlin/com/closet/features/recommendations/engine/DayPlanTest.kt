@@ -126,6 +126,34 @@ class DayPlanTest {
         assertContains(full.active, Requirement.WARMTH)
     }
 
+    private val layered get() = listOf(
+        tee(1),
+        trousers(2),
+        item(3, "Top", subcategoryName = "Cardigan", warmthLevel = WarmthLevel.LIGHT),
+        item(4, "Outerwear", subcategoryName = "Jacket", warmthLevel = WarmthLevel.MEDIUM),
+    )
+
+    @Test
+    fun `a warm afternoon makes warmth a preference`() {
+        val plan = planDay(engineInput(candidates = layered, weather = weather(tempLow = 15.0, tempHigh = 29.0)))
+        assertFalse(Requirement.WARMTH in plan.active)
+        assertEquals(Warmth.need(15.0, false), assertNotNull(plan.warmthNeedClo), 1e-9)
+        assertContains(plan.active, Requirement.NOT_TOO_WARM)
+    }
+
+    @Test
+    fun `a high of exactly the threshold makes warmth a preference`() {
+        val high = Warmth.WARMTH_REQUIRED_BELOW_HIGH_C
+        val plan = planDay(engineInput(candidates = layered, weather = weather(tempLow = 15.0, tempHigh = high)))
+        assertFalse(Requirement.WARMTH in plan.active)
+    }
+
+    @Test
+    fun `a cool day keeps warmth required`() {
+        val plan = planDay(engineInput(candidates = layered, weather = weather(tempLow = 15.0, tempHigh = 23.0)))
+        assertContains(plan.active, Requirement.WARMTH)
+    }
+
     @Test
     fun `loungewear needs no shoes`() {
         val shoes = listOf(boot(1))

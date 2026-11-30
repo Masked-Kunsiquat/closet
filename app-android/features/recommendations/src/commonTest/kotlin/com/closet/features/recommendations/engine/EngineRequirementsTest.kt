@@ -11,6 +11,7 @@ import com.closet.features.recommendations.engine.Requirement.WARMTH
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 /** Two-stage engine (#147): the mid-layer and warmth-accessory slots, and the kept requirements as hard filters. */
@@ -315,9 +316,26 @@ class EngineRequirementsTest {
     }
 
     @Test
-    fun `excluding a layered outfit excludes its base core`() {
-        val results = engine.recommend(coldBaseCoreInput(), topN = 1, exclude = setOf(setOf(1L, 2L, 3L)), shownPage = false)
-        assertEquals(setOf(2L, 3L), results.single().core(), "results: ${results.ids()}")
+    fun `excluding a core also excludes it under a mid-layer`() {
+        // A mild day: neither the shirt nor the cardigan is warm enough alone, so every outfit
+        // layers the cardigan over a top. The tee and jeans are out of season, so shirt +
+        // cardigan + trousers ranks first; its base core is shirt + trousers, so excluding the
+        // unlayered shirt + trousers must push it down.
+        val input = engineInput(
+            candidates = listOf(
+                top(1, "Shirt", WarmthLevel.LIGHT),
+                top(2, "Cardigan", WarmthLevel.LIGHT),
+                item(3, "Bottom", subcategoryName = "Trousers"),
+                item(4, "Top", subcategoryName = "T-Shirt", warmthLevel = WarmthLevel.LIGHT, seasonNames = setOf("Summer")),
+                item(5, "Bottom", subcategoryName = "Jeans", seasonNames = setOf("Summer")),
+            ),
+            weather = weather(tempLow = 10.0, tempHigh = 15.0),
+            calendarSeason = "Fall",
+        )
+        val layered = setOf(1L, 2L, 3L)
+        assertEquals(layered, engine.recommend(input, topN = 1, shownPage = false).first().key())
+        val results = engine.recommend(input, topN = 1, exclude = setOf(setOf(1L, 3L)), shownPage = false)
+        assertNotEquals(layered, results.first().key(), "results: ${results.ids()}")
     }
 
     @Test
