@@ -113,7 +113,8 @@ class EngineBeamTest {
         val result = assembleAtBase(staleShoesInput, topN = 1, exclude = beam.toSet())
         assertEquals(1, result.size, "the base beam still finds an unseen outfit")
         val shoes = result.single().items.filter { it.outfitRole == "Footwear" }.map { it.id }
-        assertTrue(shoes.none { it in 3L..6L }, "expected no shown shoe, got ${result.single().key()}")
+        assertEquals(1, shoes.size, "exactly one shoe in ${result.single().key()}")
+        assertTrue(shoes.single() in 7L..10L, "expected an unshown shoe, got ${result.single().key()}")
     }
 
     @Test
