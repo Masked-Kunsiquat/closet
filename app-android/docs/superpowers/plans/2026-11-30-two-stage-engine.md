@@ -51,7 +51,7 @@
 ## Review Focus
 
 1. **A wardrobe with no footwear and no outerwear on a cold rainy day** must still return outfits, relaxed, whenever a core exists. Never return an empty page because a requirement can't be met. Test: Task 5, `cold rain with only tops and bottoms still returns a page`.
-2. **Partial weather.** With only one temperature known, it is both the low and the high; with both null there is no warmth, not-too-warm or rain requirement. Test: Task 1, `one known temperature is the mean` and `no temperatures means no weather requirements`.
+2. **Partial weather.** With only one temperature known, it is both the low and the high; with both null there is no warmth, not-too-warm or rain requirement. Test: Task 1, `one known temperature is both low and high` and `no temperatures means no weather requirements`.
 3. **Regenerate after exclusion has used up the chosen requirement set** must cycle on that same set, never drop to a looser one. Test: Task 5, `exclusion never changes the kept requirements`.
 4. **Wash switch on with a wardrobe that is mostly dirty.** Outfits come back, and an otherwise equal clean outfit ranks first. Test: Task 3, `a dirty item ranks an outfit below its clean twin`.
 5. **The mid-layer is only ever placed over a base top,** and is never the core's own top. Test: Task 4, `no mid-layer over a sweater core or a one-piece`.
