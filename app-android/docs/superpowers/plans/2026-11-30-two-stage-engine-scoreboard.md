@@ -1,6 +1,6 @@
 # Two-stage engine scoreboard: before and after (#147)
 
-Before: the baseline recorded on the pre-PR engine (b4826d13). After: engine commit d2a226ca. That is the two-stage engine plus the base-core ruling (a mid-layer over a base top is not part of an outfit's core for diversity and exclusion) and the owner's calibration decisions below, measured with the scoreboard's updated hit rule.
+Before: the baseline recorded on the pre-PR engine (b4826d13). After: engine commit d2a226ca. That is the two-stage engine plus the base-core ruling (a mid-layer over a base top is not part of an outfit's core for diversity and exclusion) and the owner's calibration decisions below, measured with the scoreboard's updated hit rule. The later hat fix (60a727ef: a scarf or hat is an ordinary accessory when the day needs no warmth) left every number unchanged.
 Rates are fails/applicable (shown suggestions, up to 3 per evaluation day; THREE_DIFFER per day).
 Lower is better except hit@10.
 
@@ -55,7 +55,12 @@ These were applied after the first measurement of the two-stage engine (the base
 - hit@10 fell for office-commuter-womenswear (58 to 49 of 71) and mix-and-matcher-womenswear (49 to 43 of 73). office-commuter-menswear is unchanged (49), and creature-of-habit (56 to 59) and active-student (51 to 53) rose. The total is 263 before and 253 after.
   - The scoreboard used to count a mid-layered suggestion (shirt + cardigan + trousers) as a miss against an unlayered worn outfit. The hit rule now ignores that mid-layer (C above), which recovered 8 hits.
   - The base-core change (a mid-layer over a base top no longer makes a separate core for diversity and exclusion) moved hit@10 by: office-commuter-menswear 47 to 47, office-commuter-womenswear 44 to 42, creature-of-habit 59 to 59, mix-and-matcher-womenswear 42 to 44, active-student 50 to 53. That is a net +3 hits over the five personas. The womenswear commuter went down by 2, which I cannot attribute.
-  - My best guess for the remaining drop is the hard requirements pruning outfits the persona used to be matched by. I did not trace individual days, so this is not measured.
+  - The womenswear commuter's misses were traced day by day at the then-HEAD ef494f92 (29 misses of 71):
+    - 5 were measurement: a mid-layer over a base top, since fixed by the hit rule (C above).
+    - 5 were pruned by a hard requirement: 4 by NOT_TOO_WARM (a wool tunic sweater derives WARM, 0.75 clo) and 1 by OCCASION.
+    - 16 were feasible but ranked 11th to 20th. 13 of them because her worn outfit fails the kept requirements: the low-based WARMTH forcing a layer on days with highs of 25 to 30 °C (since softened by resolution 9, A above), the cotton trench not being rain-ready (since resolution 10, B above), and outer layers over the warmth window.
+    - 3 were other: a dress absent even with nothing kept, likely the pre-existing near-duplicate removal (one item per colour and subcategory within a role). Not confirmed.
+  - mix-and-matcher-womenswear's drop (49 to 43 of 73) is not traced.
 - THREE_DIFFER rose by one day for office-commuter-womenswear (7 to 8 of 71) and creature-of-habit (4 to 5 of 64) under A. Both are still far below before (25 and 39).
 - FORMALITY rose for creature-of-habit-menswear (0/183 to 7/192) and mix-and-matcher-womenswear (0/219 to 1/219).
   - Footwear is no longer occasion-filtered (spec resolution 3), so a Casual-only shoe (for example creature-of-habit's white trainers, formality 1) can go with a Work shirt or trousers (formality 4).

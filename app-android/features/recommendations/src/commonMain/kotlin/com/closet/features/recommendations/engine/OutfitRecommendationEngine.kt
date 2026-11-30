@@ -48,20 +48,19 @@ import kotlin.random.Random
  *    after unshown ones.
  * 5. Per-core extension — each picked core goes separately through the optional slots in the
  *    order mid-layer → outerwear → footwear → warmth accessory → accessory, skipping slots with
- *    no candidates. Every slot offers "none" plus its candidates: the mid-layer ([Slots.isMidLayer]
- *    Tops) only over a base top ([Slots.isBaseTop]), and it is not part of the outfit's core
- *    (diversity and exclusion key on the base core); the warmth accessory
+ *    no candidates. Every slot offers "none" plus its candidates: the mid-layer
+ *    ([Slots.isMidLayer] Tops) only over a base top ([Slots.isBaseTop]), and it is not part of
+ *    the outfit's core (diversity and exclusion key on the base core); the warmth accessory
  *    ([Slots.isWarmthAccessory]) only when the day needs warmth, and then the general accessory
  *    is never one (otherwise a scarf or hat is an ordinary accessory); under FOOTWEAR the
- *    footwear slot has no "none". Before each
- *    selection, partials that can no longer meet the kept requirements are dropped (no shoes or
- *    rain gear left to add, insulation that cannot reach the need with the warmest remaining
- *    options, or already over need + [Warmth.NOT_TOO_WARM_MARGIN_CLO]), so every complete outfit
- *    meets every kept requirement ([meetsAll]). Each partial is scored with the outfit formula
- *    on the items chosen so far, and [selectTopK] keeps [BEAM_PER_CORE] partials per core after
- *    each slot. The warmth fit applies once every warmth slot (mid-layer, outerwear, warmth
- *    accessory) is decided, each relaxed term once its slots are, so a complete outfit gets
- *    exactly the full formula.
+ *    footwear slot has no "none". Before each selection, partials that can no longer meet the
+ *    kept requirements are dropped (no shoes or rain gear left to add, insulation that cannot
+ *    reach the need with the warmest remaining options, or already over need +
+ *    [Warmth.NOT_TOO_WARM_MARGIN_CLO]), so every complete outfit meets every kept requirement
+ *    ([meetsAll]). Each partial is scored with the outfit formula on the items chosen so far,
+ *    and [selectTopK] keeps [BEAM_PER_CORE] partials per core after each slot. The warmth fit
+ *    applies once every warmth slot (mid-layer, outerwear, warmth accessory) is decided, each
+ *    relaxed term once its slots are, so a complete outfit gets exactly the full formula.
  *    Holding the beam per core keeps one dominant core from crowding the others out.
  * 6. Exclusion inside the search — at the last non-empty slot (or on the cores themselves
  *    when there is no optional slot), outfits whose [key] is in `exclude` (already shown this
@@ -91,8 +90,10 @@ import kotlin.random.Random
  *      no temperature); × [RELAXED_PREFERENCE] per relaxed footwear or rain requirement the
  *      outfit does not meet; × [DIRTY_OUTFIT] when any item is not clean.
  * 8. Final pick — [selectTopK] orders all complete outfits; then diversity: take outfits
- *    greedily, skipping any whose core (Top + Bottom, a mid-layer over a base top not counting, or OnePiece) is already picked or was in
- *    an excluded combo, and fill the remaining slots from the skipped ones in order.
+ *    greedily, skipping any whose core (Top + Bottom, a mid-layer over a base top not counting,
+ *    or OnePiece) is already picked or was in an excluded combo, and fill the remaining slots
+ *    from the skipped ones in order. The page the user sees is picked by [pickShownPage]
+ *    instead (outfits that differ in at least two items).
  * 9. Widening — when exclusion leaves fewer than `topN`, [CORE_BEAM] and [BEAM_PER_CORE]
  *    double, up to [MAX_WIDENED_CORE_BEAM] and [MAX_WIDENED_BEAM_PER_CORE].
  *
@@ -288,8 +289,10 @@ class OutfitRecommendationEngine private constructor(
      * @param shownPage True when the combos are the page the user sees: the page is then picked
      *                  by [pickShownPage] (outfits that differ in at least two items). False
      *                  (default) for a pool, which prefers distinct cores only.
-     * @return Up to [topN] [OutfitCombo]s, best first, preferring distinct cores, and the active
-     *         requirements that were relaxed. The combos are empty if the wardrobe cannot form any
+     * @return Up to [topN] [OutfitCombo]s, best first, and the active requirements that were
+     *         relaxed. With [shownPage] the combos prefer distinct cores and every two of them
+     *         differ in at least two items where the pool allows; otherwise they prefer distinct
+     *         cores only. The combos are empty if the wardrobe cannot form any
      *         valid, non-excluded outfit within the widened beams.
      */
     fun recommendDetailed(
@@ -606,9 +609,16 @@ class OutfitRecommendationEngine private constructor(
         private val withMidLayer = suffixes(includeMidLayer = true)
         private val withoutMidLayer = suffixes(includeMidLayer = false)
 
-        /** The completions of the slots from [from] on, for the (partial) outfit [items]. */
+        /**
+         * The completions of the slots from [from] on, for the (partial) outfit [items]. Independent
+         * of the mid-layer slot's position: once [from] is past it, both variants are equal.
+         */
         fun from(from: Int, items: List<EngineItem>): IntArray =
-            if (slots.getOrNull(from)?.availableTo(items) != false) withMidLayer[from] else withoutMidLayer[from]
+            if (slots.any { it.kind == SlotKind.MID_LAYER && !it.availableTo(items) }) {
+                withoutMidLayer[from]
+            } else {
+                withMidLayer[from]
+            }
 
         private fun suffixes(includeMidLayer: Boolean): List<IntArray> {
             val result = arrayOfNulls<IntArray>(slots.size + 1)
@@ -682,7 +692,6 @@ class OutfitRecommendationEngine private constructor(
     /** The cores of the excluded combos, resolving each key's item IDs to their input roles. */
     private fun excludedCores(exclude: Set<Set<Long>>, input: EngineInput): Set<Set<Long>> {
         if (exclude.isEmpty()) return emptySet()
-        val roleById: Map<Long, String?> = input.candidates.associate { it.id to it.outfitRole }
         val itemById: Map<Long, EngineItem> = input.candidates.associateBy { it.id }
         return exclude
             .map { key -> baseCoreIds(key.mapNotNull { itemById[it] }.filter { it.outfitRole in CORE_ROLES }) }
@@ -944,9 +953,11 @@ class OutfitRecommendationEngine private constructor(
     }
 }
 
-/** The combo's core: its Top + Bottom IDs, or its OnePiece ID; a mid-layer over a base top is not part of it
- *  (a sweater worn as the only top is). Two combos with the same core differ only in mid-layer, outerwear,
- *  footwear or accessories. */
+/**
+ * The combo's core: its Top + Bottom IDs, or its OnePiece ID. A mid-layer over a base top is not
+ * part of it (a sweater worn as the only top is). Two combos with the same core differ only in
+ * mid-layer, outerwear, footwear or accessories.
+ */
 internal fun OutfitCombo.core(): Set<Long> =
     baseCoreIds(items.filter { it.outfitRole in OutfitRecommendationEngine.CORE_ROLES })
 

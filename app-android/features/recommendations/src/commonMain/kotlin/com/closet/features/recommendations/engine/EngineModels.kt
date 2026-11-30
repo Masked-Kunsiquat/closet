@@ -107,17 +107,18 @@ data class ColorHex(
  *
  * @property candidates       Every Active item. The engine applies wash status, occasion and
  *                            weather itself.
- * @property tempPercentiles  Map from item ID to pre-computed 10th/90th temp percentiles.
- *                            Items absent from the map have insufficient log data.
- * @property rainSuitability  Map from item ID to rain suitability row.
- *                            Items absent from the map have no log history.
- * @property windSuitability  Map from item ID to wind suitability row.
- *                            Items absent from the map have no log history.
+ * @property tempPercentiles  Map from item ID to pre-computed 10th/90th temp percentiles. The
+ *                            engine no longer reads it (warmth comes from [EngineItem.warmthLevel]);
+ *                            a follow-up removes it.
+ * @property rainSuitability  Map from item ID to rain suitability row. The engine no longer reads
+ *                            it (rain comes from [EngineItem.rainReady]); a follow-up removes it.
+ * @property windSuitability  Map from item ID to wind suitability row. The engine no longer reads
+ *                            it; a follow-up removes it.
  * @property lastWornDates    Map from item ID to last-worn date row.
  *                            Items absent are treated as "never worn" (highest tie-break priority).
  * @property weather          Today's weather conditions, or null if the weather sheet
- *                            was skipped. When null, all weather-based suitability signals
- *                            and layering validation are skipped.
+ *                            was skipped. When null there is no warmth need: no WARMTH, RAIN or
+ *                            NOT_TOO_WARM requirement ([planDay]) and no warmth fit.
  * @property today            Today's date, for the wear-recency multiplier. Null (the default)
  *                            disables recency scoring. Passed in so the engine never reads a clock.
  * @property coWear           Co-wear and saved-outfit statistics: the habit term of the outfit score.
@@ -188,7 +189,10 @@ data class EngineWeather(
  *
  * @property items        The items that form this outfit. Guaranteed to satisfy category
  *                        completeness: (Top + Bottom) OR (OnePiece), with optional
- *                        Outerwear / Footwear / Accessory.
+ *                        Outerwear / Footwear / Accessory. A Top + Bottom outfit may hold a
+ *                        second Top, a mid-layer ([Slots.isMidLayer]) over a base top, and on a
+ *                        day that needs warmth a warmth accessory (scarf or hat) besides the
+ *                        general accessory.
  * @property score        Final outfit score: mean of item suitability scores × outfit-level
  *                        multipliers. Higher is better. Always > 0.
  * @property isAiSelected True when this combo was selected by the AI coherence scorer

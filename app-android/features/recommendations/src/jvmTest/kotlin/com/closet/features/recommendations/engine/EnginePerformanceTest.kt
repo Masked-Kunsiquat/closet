@@ -177,10 +177,10 @@ class EnginePerformanceTest {
         /** Seeded subcategory names per role, including the mid-layers, rain gear and warmth accessories. */
         val SUBCATEGORIES = mapOf(
             "Top" to listOf("T-Shirt", "Shirt", "Polo", "Blouse", "Sweater", "Cardigan", "Hoodie", "Sweatshirt"),
-            "Bottom" to listOf("Jeans", "Trousers", "Shorts", "Skirt"),
+            "Bottom" to listOf("Jeans", "Trousers/Slacks", "Shorts", "Skirt"),
             "OnePiece" to listOf("Dress", "Jumpsuit"),
             "Outerwear" to listOf("Jacket", "Coat", "Raincoat", "Trench Coat", "Blazer"),
-            "Footwear" to listOf("Sneakers", "Boots", "Rain Boots", "Loafers", "Sandals"),
+            "Footwear" to listOf("Sneakers", "Boots", "Rain Boots", "Dress Shoes", "Sandals"),
             "Accessory" to listOf("Watch", "Belt", "Scarf", "Hat/Cap"),
         )
 

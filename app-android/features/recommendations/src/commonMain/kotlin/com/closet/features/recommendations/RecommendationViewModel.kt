@@ -406,7 +406,7 @@ class RecommendationViewModel(
         if (programmaticCombos.isEmpty()) return emptyList()
 
         // 7. Per-item scores used by the engine — needed for ClothingItemDto suitability hints.
-        //    Uses the engine's own per-item scoring (weather signals + wear recency).
+        //    Uses the engine's own per-item scoring (wear recency × season preference).
         val itemScoresForScorer: Map<Long, Double> = input.candidates.associate { item ->
             item.id to engine.itemScore(item, input)
         }
