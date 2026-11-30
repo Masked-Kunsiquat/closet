@@ -2,7 +2,6 @@ package com.closet.features.recommendations.engine.learning
 
 import com.closet.features.recommendations.engine.EngineItem
 import com.closet.features.recommendations.engine.OutfitRecommendationEngine
-import com.closet.features.recommendations.engine.engineInput
 import com.closet.features.recommendations.engine.learning.LearningFixtures.bottoms
 import com.closet.features.recommendations.engine.learning.LearningFixtures.harmoniousCores
 import com.closet.features.recommendations.engine.learning.LearningFixtures.otherCores
@@ -37,7 +36,7 @@ class LearningOutcomeTest {
     }
 
     @Test
-    fun `shoe-less logs do not teach shoe-less outfits`() {
+    fun `shoe-less logs leave footwear and layering frozen`() {
         // A real taste so the trainer accepts learned weights: 70% of logs wear one of six
         // favourite cores, the rest a uniformly random one. Every fifth log (20%) has no shoes;
         // the others have uniformly random shoes. Six favourites, not three: grouped CV (#142)
@@ -45,9 +44,10 @@ class LearningOutcomeTest {
         // nearly every block, so no fold could learn a three-favourite habit.
         //
         // The gate stops this history at the habit stage, whose mask holds footwear and layering
-        // at 1.0 anyway. So the freezing check (#135: the controls match the worn outfit's
-        // optional slots, so both features are constant within every stratum) runs on a fit with
-        // every feature free, at the weakest regularization.
+        // at 1.0 anyway. So the freezing check runs on a fit with every feature free, at the
+        // weakest regularization: strata are scored on a strict rung, so the footwear feature is 0
+        // throughout, and these logs carry no weather, so the layering feature is 0 too. Whether
+        // the page then shows shoes is the footwear requirement's job, not taste's.
         val favourites = listOf(
             tops[0] to bottoms[1], tops[3] to bottoms[5], tops[6] to bottoms[2],
             tops[2] to bottoms[7], tops[5] to bottoms[0], tops[7] to bottoms[3],
@@ -67,19 +67,6 @@ class LearningOutcomeTest {
         val weights = result.weights
         assertEquals(1.0, weights.footwear, 0.0, "footwear must stay at 1.0, weights = $weights")
         assertEquals(1.0, weights.layering, 0.0, "layering must stay at 1.0, weights = $weights")
-
-        val top = engine.recommend(
-            input = engineInput(
-                candidates = LearningFixtures.items,
-                today = logs.last().date.plus(1, DateTimeUnit.DAY),
-                tasteWeights = weights,
-            ),
-            topN = 1,
-        ).single()
-        assertTrue(
-            top.items.any { it.outfitRole == OutfitRecommendationEngine.ROLE_FOOTWEAR },
-            "Top suggestion has no footwear: ${top.items.map { it.id }}, weights = $weights",
-        )
     }
 
     @Test

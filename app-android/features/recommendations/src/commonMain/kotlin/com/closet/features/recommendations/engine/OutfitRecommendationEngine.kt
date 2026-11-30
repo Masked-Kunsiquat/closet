@@ -19,11 +19,12 @@ import kotlin.random.Random
  * [TOP_N]; the ViewModel asks for 25 when AI curation is on.
  *
  * ### Pipeline (engine v2, #96: a per-core stochastic beam)
- * 1. Hard filter — redundant safety check: Active + Clean (DAO already filtered, but
- *    the engine applies it again as a defensive guard).
- * 2. Per-item suitability scoring — multiplicative multipliers from weather signals
- *    (signals with < 5 logs are skipped: sparse-data guard) and wear recency (only when
- *    [EngineInput.today] is set: worn ≤ 3 days ago × 0.90, ≥ 30 days ago × 1.05).
+ * 1. Hard filter — wash status (dirty items only with [EngineInput.includeWash]) and the
+ *    occasion for core items ([usable]).
+ * 2. Per-item scoring — wear recency (only when [EngineInput.today] is set: worn ≤ 3 days ago
+ *    × 0.90, ≥ 30 days ago × 1.05) × the season preference (× [OUT_OF_SEASON_ITEM] for an item
+ *    tagged only for other seasons than [EngineInput.calendarSeason]; untagged items are neutral).
+ *    Weather is not an item score: it is the day's warmth need, judged per outfit (step 7).
  * 3. Candidates — group by outfit role, order each role by item score (items already shown
  *    this session after unshown ones) and drop near-identical items: one per (color +
  *    subcategory) within a role. There is no per-role cap.
@@ -35,14 +36,14 @@ import kotlin.random.Random
  *    order outerwear → footwear → accessory, skipping roles with no candidates. Every slot
  *    offers "none" plus every candidate of that role; each partial outfit is scored with the
  *    same outfit formula on the items chosen so far, and [selectTopK] keeps [BEAM_PER_CORE]
- *    partials per core after each slot. The layering-vs-weather multiplier applies once
- *    outerwear is decided (from the start when the wardrobe has none), the missing-footwear
- *    penalty once footwear is decided, so a complete outfit gets exactly the full formula.
+ *    partials per core after each slot. The warmth fit applies once outerwear is decided
+ *    (from the start when the wardrobe has none), so a complete outfit gets exactly the full
+ *    formula.
  *    Holding the beam per core keeps one dominant core from crowding the others out.
  * 6. Exclusion inside the search — at the last non-empty slot (or on the cores themselves
  *    when there is no optional slot), outfits whose [key] is in `exclude` (already shown this
  *    session) are dropped *before* the selection, so shown outfits never take a beam place.
- * 7. Outfit-level score — `meanItem × [W·H + (1 − W)·R] × layering × footwear`:
+ * 7. Outfit-level score — `meanItem × [W·H + (1 − W)·R] × warmthFit × relaxedTerms × dirtyTerm`:
  *    - `R`, the taste rules: color harmony ([ColorHarmony]: each item is judged by its
  *      harmony color, the largest-share tag that neither wears as neutral nor falls below
  *      [ColorHarmony.C_FLOOR] chroma, read from the measured hex; over pairs of such items, the
@@ -62,8 +63,10 @@ import kotlin.random.Random
  *    - `W`, the mean over all item pairs of `min(0.7, n / (n + 5))`, `n = max(c, E)` (or `n_eff`
  *      under backoff). With no history `W = 0` and the score equals the rules-only score exactly;
  *      with heavy history habit can outvote the rules, which keep at least 30%.
- *    - Layering for the weather and × 0.85 for a shoe-less outfit (when the wardrobe has
- *      footwear) are situational and stay outside the blend.
+ *    - Mild preferences, outside the blend ([StageTwoContext]): the warmth fit
+ *      `exp(−2.0·shortfall − 0.2·overshoot)` of the outfit's clo against the day's need (1.0 with
+ *      no temperature); × [RELAXED_PREFERENCE] per relaxed footwear or rain requirement the
+ *      outfit does not meet; × [DIRTY_OUTFIT] when any item is not clean.
  * 8. Final pick — [selectTopK] orders all complete outfits; then diversity: take outfits
  *    greedily, skipping any whose core (Top + Bottom, or OnePiece) is already picked or was in
  *    an excluded combo, and fill the remaining slots from the skipped ones in order.
@@ -93,18 +96,19 @@ class OutfitRecommendationEngine private constructor(
         internal fun withColorHarmony(enabled: Boolean): OutfitRecommendationEngine =
             OutfitRecommendationEngine(colorHarmonyEnabled = enabled)
 
-        // --- Temperatures ---
-        internal const val COLD_THRESHOLD_C = 5.0
-        internal const val WARM_THRESHOLD_C = 20.0
-
-        // --- Per-item multipliers ---
-        internal const val MULTIPLIER_TEMP_OUT_OF_RANGE = 0.55
-        internal const val MULTIPLIER_RAIN_NOT_SUITABLE = 0.60
-        internal const val MULTIPLIER_WIND_NOT_SUITABLE = 0.70
-
-        // --- Outfit-level multipliers ---
-        internal const val MULTIPLIER_COLD_NO_OUTER = 0.50
-        internal const val MULTIPLIER_WARM_WITH_OUTER = 0.75
+        // --- Stage 2 mild preferences (two-stage engine, #147) ---
+        /** Per-item multiplier for an item tagged only for other seasons than today's. */
+        internal const val OUT_OF_SEASON_ITEM = 0.90
+        /** Warmth fit: the log-penalty per clo short of the day's need. */
+        internal const val SHORTFALL_PER_CLO = 2.0
+        /** Warmth fit: the log-penalty per clo over the day's need (milder than a shortfall). */
+        internal const val OVERSHOOT_PER_CLO = 0.2
+        /** Applied once per relaxed requirement the outfit could still have met but does not. */
+        internal const val RELAXED_PREFERENCE = 0.85
+        /** Applied to an outfit with any item that is not clean (only reachable with the wash included). */
+        internal const val DIRTY_OUTFIT = 0.80
+        /** A season tag that matches every calendar season. */
+        private const val ALL_SEASON = "All Season"
 
         // --- Color harmony ---
         internal const val BONUS_SAME_FAMILY = 0.10
@@ -115,9 +119,6 @@ class OutfitRecommendationEngine private constructor(
         // --- Pattern mixing ---
         internal const val BONUS_ONE_PATTERNED = 0.10
         internal const val MULTIPLIER_MULTI_PATTERNED = 0.75
-
-        // --- Footwear ---
-        internal const val MULTIPLIER_NO_FOOTWEAR = 0.85
 
         // --- Pair scoring (engine v2, #96; used by PairScorer) ---
         /** Shrinkage: a pair's history weight is `n / (n + K)`. */
@@ -275,15 +276,18 @@ class OutfitRecommendationEngine private constructor(
         // is the last slot that really decides something.
         val optionalSlots = listOf(ROLE_OUTERWEAR, ROLE_FOOTWEAR, ROLE_ACCESSORY)
             .filter { byRole[it].orEmpty().isNotEmpty() }
-        val hasFootwear = ROLE_FOOTWEAR in optionalSlots
-        // Situational terms by role: layering once Outerwear is decided (or there is none to
-        // decide), the shoe-less penalty once Footwear is decided. With every slot decided this
-        // is exactly the full outfit formula.
+        // Warmth fit once Outerwear is decided (or there is none to decide), so cores and
+        // partials are not judged short of a layer still to come. With every slot decided this
+        // is exactly the full outfit formula. Until relaxation exists both relaxed flags are false.
+        val fullContext = StageTwoContext(planDay(input).warmthNeedClo, false, false)
         val score = { items: List<EngineItem>, decided: Set<String> ->
             scoreCombo(
                 items, itemScores,
-                weather = if (ROLE_OUTERWEAR in decided || ROLE_OUTERWEAR !in optionalSlots) input.weather else null,
-                hasFootwearInPool = hasFootwear && ROLE_FOOTWEAR in decided,
+                context = if (ROLE_OUTERWEAR in decided || ROLE_OUTERWEAR !in optionalSlots) {
+                    fullContext
+                } else {
+                    StageTwoContext.NEUTRAL
+                },
                 coWear = input.coWear,
                 itemNeighbors = input.itemNeighbors,
                 subcategoryCoWear = input.subcategoryCoWear,
@@ -410,44 +414,20 @@ class OutfitRecommendationEngine private constructor(
     // -------------------------------------------------------------------------
 
     /**
-     * Per-item suitability score: the wear-recency multiplier times the weather-signal
-     * multipliers. Internal so the ViewModel's AI hint scores use exactly the engine's logic.
+     * Per-item score: the wear-recency multiplier times the season preference. Internal so the
+     * ViewModel's AI hint scores use exactly the engine's logic.
      */
-    internal fun itemScore(item: EngineItem, input: EngineInput): Double {
-        var score = recencyMultiplier(item, input) // runs with or without weather
-        val weather = input.weather ?: return score // no weather → no weather signals
+    internal fun itemScore(item: EngineItem, input: EngineInput): Double =
+        recencyMultiplier(item, input) * seasonPreference(item, input)
 
-        val prior = WeatherFitPrior.forItem(item)
-
-        // Temperature signal
-        val forecastLow = weather.tempLowC
-        val forecastHigh = weather.tempHighC
-        if (forecastLow != null && forecastHigh != null) {
-            score *= WeatherFitPrior.temperatureMultiplier(
-                prior = prior,
-                percentiles = input.tempPercentiles[item.id],
-                forecastLow = forecastLow,
-                forecastHigh = forecastHigh,
-            )
-        }
-
-        // Rain signal
-        if (weather.isRaining) {
-            score *= WeatherFitPrior.rainMultiplier(
-                prior = prior,
-                rain = input.rainSuitability[item.id],
-            )
-        }
-
-        // Wind signal
-        if (weather.isWindy) {
-            score *= WeatherFitPrior.windMultiplier(
-                prior = prior,
-                wind = input.windSuitability[item.id],
-            )
-        }
-
-        return score
+    /**
+     * × [OUT_OF_SEASON_ITEM] when [EngineInput.calendarSeason] is known and the item is tagged
+     * only for other seasons (neither today's season nor "All Season"). Untagged items are neutral.
+     */
+    private fun seasonPreference(item: EngineItem, input: EngineInput): Double {
+        val season = input.calendarSeason ?: return 1.0
+        if (item.seasonNames.isEmpty()) return 1.0
+        return if (season in item.seasonNames || ALL_SEASON in item.seasonNames) 1.0 else OUT_OF_SEASON_ITEM
     }
 
     /**
@@ -492,7 +472,7 @@ class OutfitRecommendationEngine private constructor(
     // -------------------------------------------------------------------------
 
     /**
-     * `meanItem × [W·H + (1 − W)·R] × layering × footwear`, over all item pairs of the combo:
+     * `meanItem × [W·H + (1 − W)·R] × warmthFit × relaxedTerms × dirtyTerm`, over all item pairs of the combo:
      * `R` = color harmony × pattern mixing × the geometric mean of [PairScorer.formalityTerm],
      * `H` = the geometric mean of the pairs' history lifts, `W` = the mean of their weights.
      *
@@ -504,8 +484,7 @@ class OutfitRecommendationEngine private constructor(
     internal fun scoreCombo(
         items: List<EngineItem>,
         itemScores: Map<Long, Double>,
-        weather: EngineWeather?,
-        hasFootwearInPool: Boolean,
+        context: StageTwoContext,
         coWear: CoWearStats,
         itemNeighbors: Map<Long, List<ItemNeighbor>> = emptyMap(),
         subcategoryCoWear: CoWearStats = CoWearStats.EMPTY,
@@ -515,24 +494,10 @@ class OutfitRecommendationEngine private constructor(
         // Mean of individual item scores
         val meanScore = items.map { itemScores[it.id] ?: 1.0 }.average()
 
-        var multiplier = 1.0
-
-        // Layering (weather-dependent)
-        if (weather != null) {
-            val hasOuter = items.any { it.warmthLayer == "Outer" }
-            val tempHigh = weather.tempHighC
-            val tempLow = weather.tempLowC
-            if (tempHigh != null && tempHigh < COLD_THRESHOLD_C && !hasOuter) {
-                multiplier *= MULTIPLIER_COLD_NO_OUTER
-            }
-            if (tempLow != null && tempLow > WARM_THRESHOLD_C && hasOuter) {
-                multiplier *= MULTIPLIER_WARM_WITH_OUTER
-            }
-        }
-
         // Taste: the rules R (color harmony × pattern mixing × formality), blended with the
         // co-wear habit H by its weight W. With no history W = 0 and this is exactly R, applied
         // term by term as before pair scoring existed (cold-start parity).
+        var multiplier = 1.0
         var habitWeightSum = 0.0
         var logLiftSum = 0.0
         var formalityProduct = 1.0
@@ -566,10 +531,10 @@ class OutfitRecommendationEngine private constructor(
             multiplier *= habitWeight * habit + (1.0 - habitWeight) * rules
         }
 
-        // Footwear — penalise a shoe-less outfit only when shoes were available
-        if (hasFootwearInPool && items.none { it.outfitRole == ROLE_FOOTWEAR }) {
-            multiplier *= MULTIPLIER_NO_FOOTWEAR
-        }
+        // Mild preferences, outside the blend.
+        multiplier *= warmthFit(items, context.warmthNeedClo)
+        multiplier *= relaxedTerms(items, context)
+        multiplier *= dirtyTerm(items)
 
         val defaultScore = meanScore * multiplier
         if (tasteWeights.isDefault) return defaultScore
@@ -577,14 +542,17 @@ class OutfitRecommendationEngine private constructor(
         val features = com.closet.features.recommendations.engine.learning.OutfitFeatureExtractor.extract(
             items = items,
             itemScores = itemScores,
-            weather = weather,
-            hasFootwearInPool = hasFootwearInPool,
+            context = context,
             coWear = coWear,
             itemNeighbors = itemNeighbors,
             subcategoryCoWear = subcategoryCoWear,
         )
         return defaultScore * exp(tasteWeights.deltaDot(features))
     }
+
+    /** × [DIRTY_OUTFIT] when any item is not clean. */
+    private fun dirtyTerm(items: List<EngineItem>): Double =
+        if (items.any { !it.isClean }) DIRTY_OUTFIT else 1.0
 
     // -------------------------------------------------------------------------
     // Color harmony scoring
@@ -661,3 +629,57 @@ internal fun OutfitCombo.core(): Set<Long> =
         .filter { it.outfitRole in OutfitRecommendationEngine.CORE_ROLES }
         .map { it.id }
         .toSet()
+
+/**
+ * What stage 2 needs to know about the day beyond the items.
+ *
+ * @property warmthNeedClo            The day's insulation need (clo), or null for no warmth term.
+ * @property relaxedFootwearPreferred FOOTWEAR is active but relaxed, and some usable footwear exists.
+ * @property relaxedRainPreferred     RAIN is active but relaxed, and some usable rain gear exists.
+ */
+internal data class StageTwoContext(
+    val warmthNeedClo: Double?,
+    val relaxedFootwearPreferred: Boolean,
+    val relaxedRainPreferred: Boolean,
+) {
+    companion object {
+        val NEUTRAL = StageTwoContext(null, false, false)
+    }
+}
+
+/**
+ * The warmth fit: `exp(-SHORTFALL_PER_CLO * max(0, need - clo) - OVERSHOOT_PER_CLO * max(0, clo - need))`,
+ * with `clo` the outfit's [Warmth.outfitClo], so a shortfall costs ten times what the same
+ * overshoot does. 1.0 when [needClo] is null (no temperature known).
+ */
+internal fun warmthFit(items: List<EngineItem>, needClo: Double?): Double {
+    if (needClo == null) return 1.0
+    val clo = Warmth.outfitClo(items)
+    return exp(
+        -OutfitRecommendationEngine.SHORTFALL_PER_CLO * maxOf(0.0, needClo - clo) -
+            OutfitRecommendationEngine.OVERSHOOT_PER_CLO * maxOf(0.0, clo - needClo),
+    )
+}
+
+/**
+ * The relaxed terms: × [OutfitRecommendationEngine.RELAXED_PREFERENCE] when
+ * [StageTwoContext.relaxedFootwearPreferred] and the outfit has no footwear, and again when
+ * [StageTwoContext.relaxedRainPreferred] and it has no rain-ready outerwear or footwear. 1.0 on a
+ * strict rung, where both flags are false.
+ */
+internal fun relaxedTerms(items: List<EngineItem>, context: StageTwoContext): Double {
+    var multiplier = 1.0
+    if (context.relaxedFootwearPreferred &&
+        items.none { it.outfitRole == OutfitRecommendationEngine.ROLE_FOOTWEAR }
+    ) {
+        multiplier *= OutfitRecommendationEngine.RELAXED_PREFERENCE
+    }
+    if (context.relaxedRainPreferred && items.none { it.isRainGear() }) {
+        multiplier *= OutfitRecommendationEngine.RELAXED_PREFERENCE
+    }
+    return multiplier
+}
+
+private fun EngineItem.isRainGear(): Boolean =
+    rainReady &&
+        (outfitRole == OutfitRecommendationEngine.ROLE_OUTERWEAR || outfitRole == OutfitRecommendationEngine.ROLE_FOOTWEAR)

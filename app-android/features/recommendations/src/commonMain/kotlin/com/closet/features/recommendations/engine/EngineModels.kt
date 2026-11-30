@@ -25,7 +25,9 @@ import kotlinx.datetime.LocalDate
  *                          (Top / Bottom / OnePiece / Outerwear / Footwear / Accessory / Other).
  *                          Null when the item has no category.
  * @property warmthLayer    Value of categories.warmth_layer
- *                          (None / Base / Mid / Outer). Null when uncategorised.
+ *                          (None / Base / Mid / Outer). Null when uncategorised. Superseded by
+ *                          [warmthLevel]: the engine's scoring never reads it. The AI prompt uses it,
+ *                          and [WeatherFitPrior] reads it when deriving the rain-readiness prior.
  * @property colorFamilies  Set of color_family strings for the item's tagged colors.
  *                          Empty when no colors are tagged. Color harmony does not read it (it
  *                          reads [colorHexes]); it is kept for the family-level signals.
@@ -38,9 +40,11 @@ import kotlinx.datetime.LocalDate
  * @property subcategoryName Human-readable subcategory name (e.g. "Sweater", "Shorts"), or null if none.
  * @property materials      Set of tagged material names (e.g. "Wool", "Linen"). Empty when none tagged.
  * @property warmthLevel    Effective warmth: the user's override, else the derived level refined by wear
- *                          history ([EffectiveWeather.warmth]). Not read by the engine yet (PR 2 of #147).
+ *                          history ([EffectiveWeather.warmth]). [planDay] and [Warmth] read it for the
+ *                          day's warmth requirement and the outfit's insulation.
  * @property rainReady      Effective rain-readiness: the user's override, else the derived flag refined
- *                          by wear history ([EffectiveWeather.rainReady]). Not read by the engine yet.
+ *                          by wear history ([EffectiveWeather.rainReady]). [planDay] reads it for the
+ *                          rain requirement, and stage 2 for the relaxed rain preference.
  * @property isClean        True when the item's wash status is Clean. Dirty items are usable only
  *                          when [EngineInput.includeWash] is true.
  * @property occasionIds    Ids of the occasions the item is tagged for. Empty means untagged.

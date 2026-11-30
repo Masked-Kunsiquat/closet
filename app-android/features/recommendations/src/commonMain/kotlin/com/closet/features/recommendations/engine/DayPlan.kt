@@ -63,6 +63,15 @@ object Warmth {
         return maxOf(0.0, 0.04 * (18.0 - effective))
     }
 
+    /**
+     * The need for a day with [weather]: [need] at its low (falling back to the high), windy when
+     * [EngineWeather.isWindy]; null when there is no weather or neither temperature is known.
+     */
+    fun need(weather: EngineWeather?): Double? {
+        val lowC = weather?.dayLowC() ?: return null
+        return need(lowC, weather.isWindy)
+    }
+
     /** Spare insulation (clo) over the need before an outfit counts as too warm. */
     const val NOT_TOO_WARM_MARGIN_CLO = 0.45
 
@@ -99,7 +108,7 @@ object Slots {
  */
 fun planDay(input: EngineInput): DayPlan {
     val weather = input.weather
-    val lowC = weather?.let { it.tempLowC ?: it.tempHighC }
+    val lowC = weather?.dayLowC()
     val highC = weather?.let { it.tempHighC ?: it.tempLowC }
     val owned = input.candidates
     val active = mutableSetOf<Requirement>()
@@ -109,12 +118,10 @@ fun planDay(input: EngineInput): DayPlan {
         active += Requirement.FOOTWEAR
     }
 
-    var need: Double? = null
-    if (weather != null && lowC != null) {
-        val n = Warmth.need(lowC, weather.isWindy)
-        need = n
+    val need = Warmth.need(weather)
+    if (weather != null && lowC != null && need != null) {
         active += Requirement.NOT_TOO_WARM
-        if (n > 0.0 && ownedWarmthBound(owned) >= n) active += Requirement.WARMTH
+        if (need > 0.0 && ownedWarmthBound(owned) >= need) active += Requirement.WARMTH
         val effectiveLow = lowC - if (weather.isWindy) Warmth.WIND_CHILL_C else 0.0
         if (weather.isRaining && effectiveLow < Warmth.RAIN_BELOW_LOW_C &&
             owned.any { it.rainReady && (it.outfitRole == "Outerwear" || it.outfitRole == "Footwear") }
@@ -124,6 +131,9 @@ fun planDay(input: EngineInput): DayPlan {
     }
     return DayPlan(active, input.occasion, need, lowC, highC)
 }
+
+/** The day's low, falling back to the high; null when neither is known. */
+private fun EngineWeather.dayLowC(): Double? = tempLowC ?: tempHighC
 
 /** The most insulation the owned items can give: the best of each slot, summed over the slots. */
 private fun ownedWarmthBound(owned: List<EngineItem>): Double {

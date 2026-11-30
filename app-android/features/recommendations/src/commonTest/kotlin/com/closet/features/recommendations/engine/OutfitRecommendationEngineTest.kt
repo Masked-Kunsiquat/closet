@@ -2,9 +2,8 @@ package com.closet.features.recommendations.engine
 
 import com.closet.core.data.DatabaseSeeder
 import com.closet.core.data.dao.ItemLastWorn
-import com.closet.core.data.dao.ItemRainSuitability
-import com.closet.core.data.dao.ItemTempPercentiles
-import com.closet.core.data.dao.ItemWindSuitability
+import com.closet.core.data.weather.WarmthLevel
+import kotlin.math.exp
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -75,177 +74,6 @@ class OutfitRecommendationEngineTest {
         assertEquals(1, result.size)
         // score = mean(1.0, 1.0) × 1.0 = 1.0
         assertEquals(1.0, result[0].score, 0.001)
-    }
-
-    @Test
-    fun `temperature outside comfortable range applies 0_55 multiplier`() {
-        // Item worn in 15–25°C range; today is 5°C low / 8°C high — outside range
-        val top = item(id = 1, role = "Top")
-        val bottom = item(id = 2, role = "Bottom")
-
-        val tempPercentiles = mapOf(
-            1L to ItemTempPercentiles(
-                clothingItemId = 1,
-                p10TempLow = 15.0,
-                p90TempHigh = 25.0,
-                logCount = 10
-            )
-        )
-
-        val input = engineInput(
-            candidates = listOf(top, bottom),
-            tempPercentiles = tempPercentiles,
-            weather = weather(tempLow = 5.0, tempHigh = 8.0)
-        )
-        val result = engine.recommend(input)
-        assertEquals(1, result.size)
-        // item 1 score = 0.55; item 2 score = 1.0; mean = 0.775
-        assertEquals(0.775, result[0].score, 0.001)
-    }
-
-    @Test
-    fun `temperature inside comfortable range has no multiplier`() {
-        val top = item(id = 1, role = "Top")
-        val bottom = item(id = 2, role = "Bottom")
-
-        val tempPercentiles = mapOf(
-            1L to ItemTempPercentiles(
-                clothingItemId = 1,
-                p10TempLow = 10.0,
-                p90TempHigh = 25.0,
-                logCount = 10
-            )
-        )
-
-        val input = engineInput(
-            candidates = listOf(top, bottom),
-            tempPercentiles = tempPercentiles,
-            weather = weather(tempLow = 15.0, tempHigh = 20.0)
-        )
-        val result = engine.recommend(input)
-        assertEquals(1, result.size)
-        assertEquals(1.0, result[0].score, 0.001)
-    }
-
-    @Test
-    fun `sparse temp data - less than 5 logs - skips temperature signal`() {
-        val top = item(id = 1, role = "Top")
-        val bottom = item(id = 2, role = "Bottom")
-
-        // Only 3 logs — below the 5-log threshold
-        val tempPercentiles = mapOf(
-            1L to ItemTempPercentiles(
-                clothingItemId = 1,
-                p10TempLow = 15.0,
-                p90TempHigh = 25.0,
-                logCount = 3  // sparse
-            )
-        )
-
-        val input = engineInput(
-            candidates = listOf(top, bottom),
-            tempPercentiles = tempPercentiles,
-            weather = weather(tempLow = 5.0, tempHigh = 8.0) // would trigger penalty if not sparse
-        )
-        val result = engine.recommend(input)
-        assertEquals(1, result.size)
-        // Signal skipped → both items score 1.0 → mean = 1.0
-        assertEquals(1.0, result[0].score, 0.001)
-    }
-
-    @Test
-    fun `raining today and item rain pct under 20 percent applies 0_60 multiplier`() {
-        val top = item(id = 1, role = "Top")
-        val bottom = item(id = 2, role = "Bottom")
-
-        val rainSuitability = mapOf(
-            1L to ItemRainSuitability(
-                clothingItemId = 1,
-                rainPct = 0.10, // 10% — under the 20% threshold
-                rainLogCount = 8
-            )
-        )
-
-        val input = engineInput(
-            candidates = listOf(top, bottom),
-            rainSuitability = rainSuitability,
-            weather = weather(isRaining = true)
-        )
-        val result = engine.recommend(input)
-        assertEquals(1, result.size)
-        // item 1 = 0.60; item 2 = 1.0; mean = 0.80
-        assertEquals(0.80, result[0].score, 0.001)
-    }
-
-    @Test
-    fun `rain signal skipped when item has fewer than 5 logs`() {
-        val top = item(id = 1, role = "Top")
-        val bottom = item(id = 2, role = "Bottom")
-
-        val rainSuitability = mapOf(
-            1L to ItemRainSuitability(
-                clothingItemId = 1,
-                rainPct = 0.05,
-                rainLogCount = 4  // sparse
-            )
-        )
-
-        val input = engineInput(
-            candidates = listOf(top, bottom),
-            rainSuitability = rainSuitability,
-            weather = weather(isRaining = true)
-        )
-        val result = engine.recommend(input)
-        assertEquals(1, result.size)
-        assertEquals(1.0, result[0].score, 0.001)
-    }
-
-    @Test
-    fun `windy today and item wind pct under 20 percent applies 0_70 multiplier`() {
-        val top = item(id = 1, role = "Top")
-        val bottom = item(id = 2, role = "Bottom")
-
-        val windSuitability = mapOf(
-            1L to ItemWindSuitability(
-                clothingItemId = 1,
-                windPct = 0.10,
-                windLogCount = 6
-            )
-        )
-
-        val input = engineInput(
-            candidates = listOf(top, bottom),
-            windSuitability = windSuitability,
-            weather = weather(isWindy = true)
-        )
-        val result = engine.recommend(input)
-        assertEquals(1, result.size)
-        // item 1 = 0.70; item 2 = 1.0; mean = 0.85
-        assertEquals(0.85, result[0].score, 0.001)
-    }
-
-    @Test
-    fun `multipliers stack independently — rain and wind both active`() {
-        val top = item(id = 1, role = "Top")
-        val bottom = item(id = 2, role = "Bottom")
-
-        val rainSuitability = mapOf(
-            1L to ItemRainSuitability(clothingItemId = 1, rainPct = 0.10, rainLogCount = 6)
-        )
-        val windSuitability = mapOf(
-            1L to ItemWindSuitability(clothingItemId = 1, windPct = 0.10, windLogCount = 6)
-        )
-
-        val input = engineInput(
-            candidates = listOf(top, bottom),
-            rainSuitability = rainSuitability,
-            windSuitability = windSuitability,
-            weather = weather(isRaining = true, isWindy = true)
-        )
-        val result = engine.recommend(input)
-        assertEquals(1, result.size)
-        // item 1 = 0.60 × 0.70 = 0.42; item 2 = 1.0; mean = 0.71
-        assertEquals(0.71, result[0].score, 0.001)
     }
 
     // =========================================================================
@@ -342,74 +170,58 @@ class OutfitRecommendationEngineTest {
     }
 
     // =========================================================================
-    // Layering validation tests
+    // Warmth fit tests
     // =========================================================================
 
     @Test
-    fun `cold day without Outer applies 0_50 multiplier`() {
+    fun `cold day short of warmth scores the warmth fit`() {
         val items = listOf(
-            item(id = 1, role = "Top", warmthLayer = "Base"),
+            item(id = 1, role = "Top"),
             item(id = 2, role = "Bottom")
         )
         val input = engineInput(
             candidates = items,
-            weather = weather(tempHigh = 3.0) // below 5°C threshold
+            weather = weather(tempHigh = 3.0) // the only temperature: a 3 °C low, need 0.6 clo
         )
         val result = engine.recommend(input)
         assertEquals(1, result.size)
-        // mean score = 1.0; cold multiplier = 0.50
-        assertEquals(0.50, result[0].score, 0.001)
+        // mean score = 1.0; clo 0 is 0.6 short: exp(-2.0 × 0.6)
+        assertEquals(exp(-1.2), result[0].score, 1e-9)
     }
 
     @Test
-    fun `cold day with Outer does not apply cold multiplier`() {
+    fun `cold day ranks a warm coat first`() {
         val items = listOf(
-            item(id = 1, role = "Top", warmthLayer = "Base"),
+            item(id = 1, role = "Top"),
             item(id = 2, role = "Bottom"),
-            item(id = 3, role = "Outerwear", warmthLayer = "Outer")
+            item(id = 3, role = "Outerwear", warmthLevel = WarmthLevel.WARM)
         )
         val input = engineInput(
             candidates = items,
             weather = weather(tempHigh = 3.0)
         )
-        val result = engine.recommend(input)
-        // The highest-ranked combo should include the Outerwear (no cold penalty)
-        val topCombo = result.first()
-        val scores = result.map { it.score }
-        val comboWithOuter = result.find { combo -> combo.items.any { it.outfitRole == "Outerwear" } }
-        val comboWithoutOuter = result.find { combo -> combo.items.none { it.outfitRole == "Outerwear" } }
-
-        if (comboWithOuter != null && comboWithoutOuter != null) {
-            assertTrue(
-                comboWithOuter.score > comboWithoutOuter.score,
-                "Combo with Outer scores higher on cold day"
-            )
-        }
+        val result = engine.recommend(input, topN = 2)
+        // The coat (0.75 clo) overshoots 0.6 by 0.15: exp(-0.2 × 0.15)
+        assertEquals(setOf(1L, 2L, 3L), result.first().items.map { it.id }.toSet())
+        assertEquals(exp(-0.03), result.first().score, 1e-9)
     }
 
     @Test
-    fun `warm day with Outer applies 0_75 multiplier`() {
+    fun `warm day coat costs only the overshoot`() {
         val items = listOf(
             item(id = 1, role = "Top"),
             item(id = 2, role = "Bottom"),
-            item(id = 3, role = "Outerwear", warmthLayer = "Outer")
-        )
-        // Only include the combo with Outer by using a pool that forces it
-        val itemsWithOuterOnly = listOf(
-            item(id = 1, role = "Top"),
-            item(id = 2, role = "Bottom"),
-            item(id = 3, role = "Outerwear", warmthLayer = "Outer")
+            item(id = 3, role = "Outerwear", warmthLevel = WarmthLevel.WARM)
         )
         val input = engineInput(
-            candidates = itemsWithOuterOnly,
-            weather = weather(tempLow = 25.0) // above 20°C threshold
+            candidates = items,
+            weather = weather(tempLow = 25.0) // need 0
         )
-        val result = engine.recommend(input)
-        val comboWithOuter = result.find { combo -> combo.items.any { it.outfitRole == "Outerwear" } }
-        if (comboWithOuter != null) {
-            // mean score = 1.0; warm multiplier = 0.75
-            assertEquals(0.75, comboWithOuter.score, 0.001)
-        }
+        val result = engine.recommend(input, topN = 2)
+        val comboWithOuter = result.single { combo -> combo.items.any { it.outfitRole == "Outerwear" } }
+        // mean score = 1.0; 0.75 clo over a need of 0: exp(-0.2 × 0.75)
+        assertEquals(exp(-0.15), comboWithOuter.score, 1e-9)
+        assertEquals(setOf(1L, 2L), result.first().items.map { it.id }.toSet())
     }
 
     @Test
@@ -693,7 +505,7 @@ class OutfitRecommendationEngineTest {
     // =========================================================================
 
     @Test
-    fun `cold day with no outer and a complementary pair combines multipliers`() {
+    fun `cold day warmth fit and a complementary pair combine`() {
         val top = item(id = 1, role = "Top").inColors("Red")
         val bottom = item(id = 2, role = "Bottom").inColors("Forest Green")
 
@@ -703,8 +515,8 @@ class OutfitRecommendationEngineTest {
         )
         val result = engine.recommend(input)
         assertEquals(1, result.size)
-        // mean = 1.0; cold-no-outer = × 0.50; red + forest green (complementary) = × 1.05
-        assertEquals(1.0 * 0.50 * 1.05, result[0].score, 0.001)
+        // mean = 1.0; 0.6 clo short = × exp(-1.2); red + forest green (complementary) = × 1.05
+        assertEquals(exp(-1.2) * 1.05, result[0].score, 1e-9)
     }
 
     // =========================================================================

@@ -95,6 +95,19 @@ class DayPlanTest {
     }
 
     @Test
+    fun `wind chills the low for rain and warmth`() {
+        // A 21 C low is warm rain on a calm day, but wind makes it an effective 18 C.
+        val plan = planDay(
+            engineInput(
+                candidates = listOf(boot(1, rainReady = true)),
+                weather = weather(tempLow = 21.0, tempHigh = 25.0, isRaining = true, isWindy = true),
+            ),
+        )
+        assertContains(plan.active, Requirement.RAIN)
+        assertEquals(Warmth.need(21.0, true), assertNotNull(plan.warmthNeedClo), 1e-9)
+    }
+
+    @Test
     fun `warmth needs an owned way to reach it`() {
         val w = weather(tempLow = -10.0, tempHigh = -5.0)
         val thin = planDay(engineInput(candidates = listOf(tee(1), trousers(2)), weather = w))

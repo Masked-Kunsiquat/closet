@@ -1,8 +1,5 @@
 package com.closet.features.recommendations.engine
 
-import com.closet.core.data.dao.ItemRainSuitability
-import com.closet.core.data.dao.ItemTempPercentiles
-import com.closet.core.data.dao.ItemWindSuitability
 import com.closet.core.data.weather.ItemWarmth
 
 /**
@@ -12,8 +9,8 @@ import com.closet.core.data.weather.ItemWarmth
  *
  * @property tempLowC           Prior comfortable low temperature bound (°C).
  * @property tempHighC          Prior comfortable high temperature bound (°C).
- * @property rainSuitabilityPct Prior rain suitability rate in `[0.0, 1.0]` (`< 0.20` triggers rain penalty).
- * @property windSuitabilityPct Prior wind suitability rate in `[0.0, 1.0]` (`< 0.20` triggers wind penalty).
+ * @property rainSuitabilityPct Prior rain suitability rate in `[0.0, 1.0]`.
+ * @property windSuitabilityPct Prior wind suitability rate in `[0.0, 1.0]`.
  */
 internal data class ItemWeatherPrior(
     val tempLowC: Double,
@@ -26,27 +23,18 @@ internal data class ItemWeatherPrior(
  * Pure attribute-based weather-fit prior and credibility shrinkage blender (Issue #106).
  *
  * Grounded in ASHRAE Standard 55 garment insulation (*clo*) ordering and Bühlmann credibility
- * shrinkage:
- * 1. **Comfort Zone & Rate Shrinkage (Option A):** With $n$ logged weather observations and
- *    credibility weight $w = \frac{n}{n + K}$ ($K = 5$), the item's comfortable temperature band
- *    $[L_{\text{eff}}, U_{\text{eff}}]$ and rain/wind suitability rates are shrunk toward the prior
- *    baseline so 1–4 sparse logs at a single temperature cannot collapse the comfort range into a
- *    1-degree point interval.
- * 2. **Score Multiplier Blending (Option B):** The resulting suitability multiplier blends the
- *    prior decision ($m_{\text{prior}}$ at $n = 0$) with the posterior comfort-band decision
- *    ($m_{\text{post}}$) by $w = \frac{n}{n + K}$, so the prior carries the score at zero logs
- *    and empirical history smoothly takes over as logs accumulate.
- * 3. **Legacy Bare-Item Compatibility:** If an item carries no weather-informative attributes
- *    (`subcategoryName` not mapped, no mapped `materials`, and `warmthLayer` not in
- *    `{"Base", "Mid", "Outer"}`), [forItem] returns `null` and the engine falls back to the
- *    classic `logCount >= 5` sparse-data guard.
+ * shrinkage. It is the derivation source for the effective item weather ([EffectiveWeather]):
+ * rain-readiness blends the prior's rain suitability with the item's rainy-day wears by
+ * [credibilityBlend]. It no longer scores items: stage 1 of the engine owns the weather (#147).
+ *
+ * If an item carries no weather-informative attributes (`subcategoryName` not mapped, no mapped
+ * `materials`, and `warmthLayer` not in `{"Mid", "Outer"}`), [forItem] returns `null`.
  */
 internal object WeatherFitPrior {
 
     /** Prior pseudocount $K$ matching [OutfitRecommendationEngine.MIN_LOGS_FOR_SIGNAL]. */
     const val PRIOR_WEIGHT_K = 5.0
 
-    private const val SUITABILITY_THRESHOLD = 0.20
     private const val DEFAULT_TEMP_LOW_C = 8.0
     private const val DEFAULT_TEMP_HIGH_C = 26.0
     /** Rain/wind suitability prior for an item with no informative attribute either way. */
@@ -222,105 +210,5 @@ internal object WeatherFitPrior {
             rainSuitabilityPct = rainPct,
             windSuitabilityPct = windPct,
         )
-    }
-
-    /**
-     * Computes the temperature suitability multiplier for an item using the combo shrinkage model:
-     * 1. For sparse histories ($n < 5$), shrinks empirical temperature percentiles $[p_{10}, p_{90}]$
-     *    toward $[L_0, U_0]$ with weight $w = \frac{n}{n + K}$ so small log counts don't collapse
-     *    the comfort band; once $n \ge 5$, uses the raw empirical $[p_{10}, p_{90}]$ band directly.
-     * 2. Blends the prior multiplier ($m_{\text{prior}}$) and empirical/posterior-band multiplier
-     *    ($m_{\text{post}}$) by $w = \frac{n}{n + K}$.
-     *
-     * When [prior] is `null`, falls back to the legacy `logCount >= 5` rule.
-     */
-    fun temperatureMultiplier(
-        prior: ItemWeatherPrior?,
-        percentiles: ItemTempPercentiles?,
-        forecastLow: Double,
-        forecastHigh: Double,
-    ): Double {
-        val penalty = OutfitRecommendationEngine.MULTIPLIER_TEMP_OUT_OF_RANGE
-        if (prior == null) {
-            if (percentiles != null && percentiles.logCount >= OutfitRecommendationEngine.MIN_LOGS_FOR_SIGNAL) {
-                val outside = forecastHigh < percentiles.p10TempLow || forecastLow > percentiles.p90TempHigh
-                if (outside) return penalty
-            }
-            return 1.0
-        }
-
-        val priorOutside = forecastHigh < prior.tempLowC || forecastLow > prior.tempHighC
-        val mPrior = if (priorOutside) penalty else 1.0
-
-        val n = percentiles?.logCount ?: 0
-        if (n <= 0 || percentiles == null) return mPrior
-
-        val w = n.toDouble() / (n.toDouble() + PRIOR_WEIGHT_K)
-        val postOutside = if (n >= OutfitRecommendationEngine.MIN_LOGS_FOR_SIGNAL) {
-            forecastHigh < percentiles.p10TempLow || forecastLow > percentiles.p90TempHigh
-        } else {
-            val effLow = w * percentiles.p10TempLow + (1.0 - w) * prior.tempLowC
-            val effHigh = w * percentiles.p90TempHigh + (1.0 - w) * prior.tempHighC
-            forecastHigh < effLow || forecastLow > effHigh
-        }
-        val mPost = if (postOutside) penalty else 1.0
-
-        return w * mPost + (1.0 - w) * mPrior
-    }
-
-    /**
-     * Computes the rain suitability multiplier when `weather.isRaining == true`.
-     * Uses Beta-Binomial rate shrinkage $p_{\text{eff}} = w \cdot \hat{p} + (1 - w) \cdot \pi_0$
-     * plus credibility multiplier blending $w \cdot m_{\text{post}} + (1 - w) \cdot m_{\text{prior}}$.
-     */
-    fun rainMultiplier(
-        prior: ItemWeatherPrior?,
-        rain: ItemRainSuitability?,
-    ): Double {
-        val penalty = OutfitRecommendationEngine.MULTIPLIER_RAIN_NOT_SUITABLE
-        if (prior == null) {
-            if (rain != null && rain.rainLogCount >= OutfitRecommendationEngine.MIN_LOGS_FOR_SIGNAL) {
-                if (rain.rainPct < SUITABILITY_THRESHOLD) return penalty
-            }
-            return 1.0
-        }
-
-        val mPrior = if (prior.rainSuitabilityPct < SUITABILITY_THRESHOLD) penalty else 1.0
-        val n = rain?.rainLogCount ?: 0
-        if (n <= 0 || rain == null) return mPrior
-
-        val w = n.toDouble() / (n.toDouble() + PRIOR_WEIGHT_K)
-        val effRainPct = credibilityBlend(n, rain.rainPct, prior.rainSuitabilityPct)
-        val mPost = if (effRainPct < SUITABILITY_THRESHOLD) penalty else 1.0
-
-        return w * mPost + (1.0 - w) * mPrior
-    }
-
-    /**
-     * Computes the wind suitability multiplier when `weather.isWindy == true`.
-     * Uses Beta-Binomial rate shrinkage $p_{\text{eff}} = w \cdot \hat{p} + (1 - w) \cdot \pi_0$
-     * plus credibility multiplier blending $w \cdot m_{\text{post}} + (1 - w) \cdot m_{\text{prior}}$.
-     */
-    fun windMultiplier(
-        prior: ItemWeatherPrior?,
-        wind: ItemWindSuitability?,
-    ): Double {
-        val penalty = OutfitRecommendationEngine.MULTIPLIER_WIND_NOT_SUITABLE
-        if (prior == null) {
-            if (wind != null && wind.windLogCount >= OutfitRecommendationEngine.MIN_LOGS_FOR_SIGNAL) {
-                if (wind.windPct < SUITABILITY_THRESHOLD) return penalty
-            }
-            return 1.0
-        }
-
-        val mPrior = if (prior.windSuitabilityPct < SUITABILITY_THRESHOLD) penalty else 1.0
-        val n = wind?.windLogCount ?: 0
-        if (n <= 0 || wind == null) return mPrior
-
-        val w = n.toDouble() / (n.toDouble() + PRIOR_WEIGHT_K)
-        val effWindPct = credibilityBlend(n, wind.windPct, prior.windSuitabilityPct)
-        val mPost = if (effWindPct < SUITABILITY_THRESHOLD) penalty else 1.0
-
-        return w * mPost + (1.0 - w) * mPrior
     }
 }

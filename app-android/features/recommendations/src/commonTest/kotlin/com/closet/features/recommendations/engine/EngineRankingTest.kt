@@ -11,7 +11,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * Ranking behaviour added in #94: harmony geometric mean, the footwear penalty, wear recency,
+ * Ranking behaviour added in #94: harmony geometric mean, wear recency,
  * exclusion of already-shown combos, ranking-only randomness and diverse cores.
  */
 class EngineRankingTest {
@@ -50,21 +50,8 @@ class EngineRankingTest {
     }
 
     // =========================================================================
-    // Footwear penalty
+    // Footwear
     // =========================================================================
-
-    @Test
-    fun `combo with shoes ranks first and shoe-less combo scores 0_85 of base`() {
-        val items = listOf(
-            item(id = 1, role = "Top"),
-            item(id = 2, role = "Bottom"),
-            item(id = 3, role = "Footwear")
-        )
-        val result = engine.recommend(engineInput(candidates = items))
-        assertTrue(result.first().items.any { it.outfitRole == "Footwear" })
-        val shoeless = assertNotNull(result.find { combo -> combo.items.none { it.outfitRole == "Footwear" } })
-        assertEquals(0.85 * 1.0, shoeless.score, 0.001)
-    }
 
     @Test
     fun `no footwear in the pool gives no penalty`() {
@@ -144,12 +131,12 @@ class EngineRankingTest {
 
     @Test
     fun `recency applies when weather is set`() {
-        // Mild weather with no item signals → no weather multiplier; worn 2 days ago → 0.90.
+        // A warm day needs no insulation, so the warmth fit is 1.0; worn 2 days ago → 0.90.
         val result = engine.recommend(
             engineInput(
                 candidates = listOf(item(id = 1, role = "OnePiece")),
                 lastWornDates = mapOf(1L to ItemLastWorn(clothingItemId = 1, lastWornDate = "2026-03-29")),
-                weather = weather(tempLow = 10.0, tempHigh = 20.0),
+                weather = weather(tempLow = 18.0, tempHigh = 24.0),
                 today = today
             )
         )
@@ -163,10 +150,11 @@ class EngineRankingTest {
 
     @Test
     fun `excluding the top combo key drops it and promotes the next best`() {
+        // Red with Forest Green shoes is complementary (× 1.05), so the shod outfit leads.
         val items = listOf(
-            item(id = 1, role = "Top"),
+            item(id = 1, role = "Top").inColors("Red"),
             item(id = 2, role = "Bottom"),
-            item(id = 3, role = "Footwear")
+            item(id = 3, role = "Footwear").inColors("Forest Green")
         )
         val input = engineInput(candidates = items)
         val best = engine.recommend(input).first()
@@ -233,10 +221,11 @@ class EngineRankingTest {
 
     @Test
     fun `empty exclude keeps the pre-change ordering`() {
+        // All six outfits tie at 1.0, so the build order decides: distinct cores first, then fill.
         val input = engineInput(candidates = diversityItems)
         val expected = listOf(
-            setOf(1L, 3L, 4L), setOf(2L, 3L, 4L), setOf(1L, 3L, 5L),
-            setOf(2L, 3L, 5L), setOf(1L, 3L), setOf(2L, 3L)
+            setOf(1L, 3L), setOf(2L, 3L), setOf(1L, 3L, 4L),
+            setOf(1L, 3L, 5L), setOf(2L, 3L, 4L), setOf(2L, 3L, 5L)
         )
         assertEquals(expected, engine.recommend(input, topN = 6).map { it.key() })
         assertEquals(expected, engine.recommend(input, topN = 6, exclude = emptySet()).map { it.key() })

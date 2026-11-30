@@ -10,6 +10,8 @@ import com.closet.features.recommendations.engine.EngineItem
 import com.closet.features.recommendations.engine.EngineWeather
 import com.closet.features.recommendations.engine.ItemNeighbor
 import com.closet.features.recommendations.engine.OutfitRecommendationEngine
+import com.closet.features.recommendations.engine.StageTwoContext
+import com.closet.features.recommendations.engine.Warmth
 import kotlinx.datetime.LocalDate
 import kotlin.random.Random
 
@@ -44,14 +46,10 @@ data class HistoricalWearLog(
  * ### Why uniform
  * A conditional logit fitted on a uniform sample of alternatives is consistent without a
  * correction term; controls ranked or completed by the default rules invert the learned weights
- * (#135). Matching the optional slots holds the footwear feature, and the layering feature when
- * only outerwear carries the `Outer` warmth layer, constant within a stratum, so they are never
- * learned.
- *
- * Layering stays frozen only because the seeded categories map the `Outer` warmth layer one to
- * one to the Outerwear role (`DatabaseSeeder.seedCategories` in `core/data`: only "Outerwear" is
- * `Outer`, and it is the only `Outerwear`-role category). A category that broke that mapping would
- * let layering vary between chosen and controls within a stratum, and it would be learned again.
+ * (#135). Each stratum is scored on a strict rung (both relaxed preferences off), so the footwear
+ * feature (`ln(relaxedTerms)`) is 0 throughout and never learned. The layering feature is the warmth
+ * fit against the log's own warmth need ([Warmth.need] of its weather), so it varies with the
+ * outfits' insulation.
  *
  * The chosen outfit is scored on its projection to the controls' structure (core plus optional
  * roles; see [projectToControlStructure]), so both sides of a stratum have the same shape.
@@ -229,15 +227,15 @@ internal object HistoricalStratumBuilder {
         val itemScores: Map<Long, Double> = availableItems.associate { item ->
             item.id to engine.itemScore(item, input)
         }
-        val hasFootwearInPool = availableItems.any { it.outfitRole == OutfitRecommendationEngine.ROLE_FOOTWEAR }
+        // The log's own day: its warmth need, on a strict rung (no relaxed preferences).
+        val context = StageTwoContext(warmthNeedClo = Warmth.need(weather), false, false)
 
         val controlBaselineOffsets = DoubleArray(controlOutfits.size)
         val controlFeatures = controlOutfits.mapIndexed { idx, controlItems ->
             val features = OutfitFeatureExtractor.extract(
                 items = controlItems,
                 itemScores = itemScores,
-                weather = weather,
-                hasFootwearInPool = hasFootwearInPool,
+                context = context,
                 coWear = historyStats.coWear,
                 itemNeighbors = itemNeighbors,
                 subcategoryCoWear = historyStats.subcategoryCoWear,
@@ -245,8 +243,7 @@ internal object HistoricalStratumBuilder {
             val defaultScore = engine.scoreCombo(
                 items = controlItems,
                 itemScores = itemScores,
-                weather = weather,
-                hasFootwearInPool = hasFootwearInPool,
+                context = context,
                 coWear = historyStats.coWear,
                 itemNeighbors = itemNeighbors,
                 subcategoryCoWear = historyStats.subcategoryCoWear,
@@ -259,8 +256,7 @@ internal object HistoricalStratumBuilder {
         val chosenFeatures = OutfitFeatureExtractor.extract(
             items = wornItems,
             itemScores = itemScores,
-            weather = weather,
-            hasFootwearInPool = hasFootwearInPool,
+            context = context,
             coWear = historyStats.coWear,
             itemNeighbors = itemNeighbors,
             subcategoryCoWear = historyStats.subcategoryCoWear,
@@ -268,8 +264,7 @@ internal object HistoricalStratumBuilder {
         val chosenDefaultScore = engine.scoreCombo(
             items = wornItems,
             itemScores = itemScores,
-            weather = weather,
-            hasFootwearInPool = hasFootwearInPool,
+            context = context,
             coWear = historyStats.coWear,
             itemNeighbors = itemNeighbors,
             subcategoryCoWear = historyStats.subcategoryCoWear,

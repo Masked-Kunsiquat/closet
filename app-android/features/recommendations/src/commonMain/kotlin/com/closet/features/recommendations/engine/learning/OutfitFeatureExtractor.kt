@@ -4,10 +4,12 @@ import com.closet.features.recommendations.engine.CoWearStats
 import com.closet.features.recommendations.engine.ColorHarmony
 import com.closet.features.recommendations.engine.ColorHarmonyFactors
 import com.closet.features.recommendations.engine.EngineItem
-import com.closet.features.recommendations.engine.EngineWeather
 import com.closet.features.recommendations.engine.ItemNeighbor
 import com.closet.features.recommendations.engine.OutfitRecommendationEngine
 import com.closet.features.recommendations.engine.PairScorer
+import com.closet.features.recommendations.engine.StageTwoContext
+import com.closet.features.recommendations.engine.relaxedTerms
+import com.closet.features.recommendations.engine.warmthFit
 import kotlin.math.ln
 import kotlin.math.pow
 
@@ -25,16 +27,15 @@ internal object OutfitFeatureExtractor {
      * - $x_3 = (1 - W) \ln(\text{patternMultiplier})$
      * - $x_4 = (1 - W) \ln(\text{formalityMultiplier})$
      * - $x_5 = W \ln(H)$
-     * - $x_6 = \ln(\text{layeringMultiplier})$
-     * - $x_7 = \ln(\text{footwearMultiplier})$
+     * - $x_6 = \ln(\text{warmthFit})$ (the outfit's clo against [StageTwoContext.warmthNeedClo])
+     * - $x_7 = \ln(\text{relaxedTerms})$ (the relaxed footwear and rain preferences)
      * - $x_8 = (1 - W) \cdot \text{chromaMatch}$ (mean chroma gap over 0.1)
      * - $x_9 = (1 - W) \cdot \text{lightnessSpread}$ (mean lightness gap of same-hue pairs over 0.1)
      */
     fun extract(
         items: List<EngineItem>,
         itemScores: Map<Long, Double>,
-        weather: EngineWeather?,
-        hasFootwearInPool: Boolean,
+        context: StageTwoContext,
         coWear: CoWearStats,
         itemNeighbors: Map<Long, List<ItemNeighbor>> = emptyMap(),
         subcategoryCoWear: CoWearStats = CoWearStats.EMPTY,
@@ -67,8 +68,8 @@ internal object OutfitFeatureExtractor {
 
         val colorFactors = colorHarmonyFactors(items)
         val patternMultiplier = patternMixingMultiplier(items)
-        val layeringMultiplier = layeringMultiplier(items, weather)
-        val footwearMultiplier = footwearMultiplier(items, hasFootwearInPool)
+        val warmthFit = warmthFit(items, context.warmthNeedClo)
+        val relaxedTerms = relaxedTerms(items, context)
 
         val ruleWeight = 1.0 - w
 
@@ -79,8 +80,8 @@ internal object OutfitFeatureExtractor {
         features[TasteWeights.IDX_PATTERN_MIX] = ruleWeight * ln(patternMultiplier)
         features[TasteWeights.IDX_FORMALITY_GAP] = ruleWeight * ln(formalityMultiplier)
         features[TasteWeights.IDX_HISTORY_LIFT] = w * logH
-        features[TasteWeights.IDX_LAYERING] = ln(layeringMultiplier)
-        features[TasteWeights.IDX_FOOTWEAR] = ln(footwearMultiplier)
+        features[TasteWeights.IDX_LAYERING] = ln(warmthFit)
+        features[TasteWeights.IDX_FOOTWEAR] = ln(relaxedTerms)
         features[TasteWeights.IDX_CHROMA_MATCH] = ruleWeight * ColorHarmony.chromaMatchFeature(items)
         features[TasteWeights.IDX_LIGHTNESS_SPREAD] = ruleWeight * ColorHarmony.lightnessSpreadFeature(items)
         return features
@@ -113,29 +114,6 @@ internal object OutfitFeatureExtractor {
             patternedCount == 0 -> 1.0
             patternedCount == 1 -> 1.0 + OutfitRecommendationEngine.BONUS_ONE_PATTERNED
             else -> OutfitRecommendationEngine.MULTIPLIER_MULTI_PATTERNED
-        }
-    }
-
-    fun layeringMultiplier(items: List<EngineItem>, weather: EngineWeather?): Double {
-        if (weather == null) return 1.0
-        var multiplier = 1.0
-        val hasOuter = items.any { it.warmthLayer == "Outer" }
-        val tempHigh = weather.tempHighC
-        val tempLow = weather.tempLowC
-        if (tempHigh != null && tempHigh < OutfitRecommendationEngine.COLD_THRESHOLD_C && !hasOuter) {
-            multiplier *= OutfitRecommendationEngine.MULTIPLIER_COLD_NO_OUTER
-        }
-        if (tempLow != null && tempLow > OutfitRecommendationEngine.WARM_THRESHOLD_C && hasOuter) {
-            multiplier *= OutfitRecommendationEngine.MULTIPLIER_WARM_WITH_OUTER
-        }
-        return multiplier
-    }
-
-    fun footwearMultiplier(items: List<EngineItem>, hasFootwearInPool: Boolean): Double {
-        return if (hasFootwearInPool && items.none { it.outfitRole == OutfitRecommendationEngine.ROLE_FOOTWEAR }) {
-            OutfitRecommendationEngine.MULTIPLIER_NO_FOOTWEAR
-        } else {
-            1.0
         }
     }
 

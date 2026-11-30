@@ -33,7 +33,7 @@ class FixtureWriterTest {
     }
 
     @Test
-    fun `written items are returned as candidates for their season and occasion`() = runTest {
+    fun `written items carry their season and occasion tags`() = runTest {
         ScoreboardDatabase().use { env ->
             val persona = MiniPersona.build()
             val written = FixtureWriter.write(env.db, persona)
