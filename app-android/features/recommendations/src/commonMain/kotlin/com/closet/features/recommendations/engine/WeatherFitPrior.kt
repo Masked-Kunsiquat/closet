@@ -49,6 +49,7 @@ internal object WeatherFitPrior {
     private val SUBCATEGORY_TEMP_BANDS: Map<String, Pair<Double, Double>> = mapOf(
         // Heavy cold-weather outerwear
         "Coat" to (-10.0 to 12.0),
+        "Trench Coat" to (-10.0 to 12.0),
         // Cool / cold layers
         "Sweater" to (-5.0 to 16.0),
         "Hoodie" to (-5.0 to 18.0),
@@ -147,7 +148,7 @@ internal object WeatherFitPrior {
         "Hat/Cap", "Skirt", "Sandals", "Slippers",
     )
     private val WIND_READY_SUBCATEGORIES: Set<String> = setOf(
-        "Coat", "Jacket", "Raincoat", "Boots",
+        "Coat", "Trench Coat", "Jacket", "Raincoat", "Boots",
     )
 
     /**
@@ -189,7 +190,7 @@ internal object WeatherFitPrior {
 
         val isOuter = item.warmthLayer == "Outer" || item.outfitRole == OutfitRecommendationEngine.ROLE_OUTERWEAR
         val rainPct = when {
-            item.subcategoryName == "Raincoat" -> 0.90
+            item.subcategoryName == "Raincoat" || item.subcategoryName == "Trench Coat" -> 0.90
             item.subcategoryName in RAIN_UNFRIENDLY_SUBCATEGORIES -> UNSUITABLE_PCT
             item.materials.any { it in RAIN_UNFRIENDLY_MATERIALS } -> UNSUITABLE_PCT
             isOuter && item.materials.any { it in RAIN_READY_OUTER_MATERIALS } -> SUITABLE_PCT

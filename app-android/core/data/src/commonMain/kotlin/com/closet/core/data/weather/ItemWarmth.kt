@@ -22,7 +22,7 @@ enum class WarmthLevel { NONE, LIGHT, MEDIUM, WARM, HEAVY }
  * - [WarmthLevel.LIGHT]: Sweatshirt, Hoodie, Cardigan, Blazer, Vest, Raincoat, Track Jacket,
  *   Scarf, Hat/Cap.
  * - [WarmthLevel.MEDIUM]: Sweater, Jacket.
- * - [WarmthLevel.WARM]: Coat.
+ * - [WarmthLevel.WARM]: Coat, Trench Coat.
  *
  * A subcategory not in the table falls back on its category: Outerwear is LIGHT, every other
  * category (or none) is NONE.
@@ -33,7 +33,8 @@ enum class WarmthLevel { NONE, LIGHT, MEDIUM, WARM, HEAVY }
  * are present they cancel. The result is clamped to NONE..HEAVY.
  *
  * ## Rain-readiness
- * Raincoat always. Otherwise any material in [RAIN_UNFRIENDLY_MATERIALS] vetoes it (suede boots
+ * Raincoat and Trench Coat always (owner decision: a trench is rain gear whatever it is made
+ * of). Otherwise any material in [RAIN_UNFRIENDLY_MATERIALS] vetoes it (suede boots
  * are not rain-ready), matching `WeatherFitPrior`'s precedence. Then Boots; Jacket and Coat only
  * when a material is in [RAIN_PROTECTIVE_MATERIALS]; everything else false.
  */
@@ -47,6 +48,7 @@ object ItemWarmth {
     private const val SUB_BOOTS = "Boots"
     private const val SUB_JACKET = "Jacket"
     private const val SUB_COAT = "Coat"
+    private const val SUB_TRENCH_COAT = "Trench Coat"
 
     // Seeded material names.
     private const val MAT_NYLON = "Nylon"
@@ -60,11 +62,12 @@ object ItemWarmth {
     private const val MAT_MESH = "Mesh"
 
     /**
-     * Rain-protective subcategories, moved from `WeatherFitPrior` with the same contents. Raincoat
-     * and Boots protect on their own; Jacket and Coat only when also made of a protective material.
+     * Rain-protective subcategories, moved from `WeatherFitPrior`, plus Trench Coat. Raincoat,
+     * Trench Coat and Boots protect on their own; Jacket and Coat only when also made of a
+     * protective material.
      */
     val RAIN_PROTECTIVE_SUBCATEGORIES: Set<String> =
-        setOf(SUB_RAINCOAT, SUB_BOOTS, SUB_JACKET, SUB_COAT)
+        setOf(SUB_RAINCOAT, SUB_TRENCH_COAT, SUB_BOOTS, SUB_JACKET, SUB_COAT)
 
     /** Rain-protective materials (for outer layers), moved from `WeatherFitPrior` with the same contents. */
     val RAIN_PROTECTIVE_MATERIALS: Set<String> =
@@ -72,14 +75,17 @@ object ItemWarmth {
 
     /**
      * Materials that rain damages or soaks through, moved from `WeatherFitPrior` with the same
-     * contents. Any of them vetoes derived rain-readiness, except on a Raincoat.
+     * contents. Any of them vetoes derived rain-readiness, except on a Raincoat or Trench Coat.
      */
     val RAIN_UNFRIENDLY_MATERIALS: Set<String> = setOf(
         "Suede", "Silk", "Cashmere", "Velvet", "Chiffon", MAT_LINEN,
     )
 
-    /** Subcategories that protect from rain regardless of material. */
-    private val ALWAYS_RAIN_READY: Set<String> = setOf(SUB_RAINCOAT, SUB_BOOTS)
+    /** Subcategories that are rain-ready whatever the material, even a rain-unfriendly one. */
+    private val RAIN_READY_ANY_MATERIAL: Set<String> = setOf(SUB_RAINCOAT, SUB_TRENCH_COAT)
+
+    /** Subcategories that protect from rain unless a rain-unfriendly material vetoes it. */
+    private val ALWAYS_RAIN_READY: Set<String> = setOf(SUB_BOOTS)
 
     private val SUBCATEGORY_WARMTH: Map<String, WarmthLevel> = mapOf(
         "Sweatshirt" to WarmthLevel.LIGHT,
@@ -94,6 +100,7 @@ object ItemWarmth {
         "Sweater" to WarmthLevel.MEDIUM,
         SUB_JACKET to WarmthLevel.MEDIUM,
         SUB_COAT to WarmthLevel.WARM,
+        SUB_TRENCH_COAT to WarmthLevel.WARM,
     )
 
     private val WARMING_MATERIALS: Set<String> = setOf(MAT_WOOL, MAT_CASHMERE, MAT_FLEECE)
@@ -111,7 +118,7 @@ object ItemWarmth {
 
     fun derivedRainReady(categoryName: String?, subcategoryName: String?, materials: Set<String>): Boolean {
         if (subcategoryName == null || subcategoryName !in RAIN_PROTECTIVE_SUBCATEGORIES) return false
-        if (subcategoryName == SUB_RAINCOAT) return true
+        if (subcategoryName in RAIN_READY_ANY_MATERIAL) return true
         if (materials.any { it in RAIN_UNFRIENDLY_MATERIALS }) return false
         if (subcategoryName in ALWAYS_RAIN_READY) return true
         return materials.any { it in RAIN_PROTECTIVE_MATERIALS }

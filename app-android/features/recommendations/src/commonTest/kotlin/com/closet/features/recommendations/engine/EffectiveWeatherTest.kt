@@ -102,4 +102,13 @@ class EffectiveWeatherTest {
             .withEffectiveWeather(warmthOverride = null, rainReadyOverride = null, temps = null, rain = rain(0.6, 10))
         assertTrue(jacket.rainReady)
     }
+
+    @Test
+    fun `a cotton trench coat is rain ready unless overridden`() {
+        fun effective(override: Boolean?) =
+            item(id = 1, role = "Outerwear", subcategoryName = "Trench Coat", materials = setOf("Cotton"))
+                .withEffectiveWeather(warmthOverride = null, rainReadyOverride = override, temps = null, rain = null)
+        assertTrue(effective(null).rainReady)
+        assertFalse(effective(false).rainReady)
+    }
 }
