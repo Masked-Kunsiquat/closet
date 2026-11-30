@@ -30,7 +30,8 @@ import kotlin.random.Random
  *    is the same for Regenerate and for a larger page. The rest are relaxed
  *    ([EngineResult.relaxed]) and become mild preferences in step 7.
  * 1. Hard filter — wash status (dirty items only with [EngineInput.includeWash]; [usable]),
- *    then the item-level part of the kept requirements ([Requirement]): under OCCASION a core
+ *    no open footwear (sandals, slippers) when the low is below
+ *    [Warmth.OPEN_FOOTWEAR_EXCLUDED_BELOW_LOW_C], then the item-level part of the kept requirements ([Requirement]): under OCCASION a core
  *    item (Top, Bottom, OnePiece, so also the mid-layer) must be tagged for the occasion or be
  *    untagged; under NOT_TOO_WARM no HEAVY item when the high is at least
  *    [Warmth.HEAVY_EXCLUDED_FROM_C].
@@ -311,7 +312,7 @@ class OutfitRecommendationEngine private constructor(
         val context = StageTwoContext(
             warmthNeedClo = plan.warmthNeedClo,
             relaxedFootwearPreferred = Requirement.FOOTWEAR in relaxed &&
-                anyUsable(input) { it.outfitRole == ROLE_FOOTWEAR },
+                anyUsable(input) { it.outfitRole == ROLE_FOOTWEAR && !isOpenOnColdDay(it, plan) },
             relaxedRainPreferred = Requirement.RAIN in relaxed && anyUsable(input) { it.isRainGear() },
         )
         fun assembleAtBeams() =
@@ -573,8 +574,8 @@ class OutfitRecommendationEngine private constructor(
         kept: Set<Requirement>,
         completions: IntArray,
     ): Boolean {
-        if (kept.isEmpty()) return true
         if (items.any { !allowedToday(it, plan, kept) }) return false
+        if (kept.isEmpty()) return true
         var own = 0
         for (item in items) own = Completions.combine(own, Completions.code(item))
         val need = plan.warmthNeedClo
@@ -654,9 +655,11 @@ class OutfitRecommendationEngine private constructor(
      * The item-level part of the kept requirements: under OCCASION a core item (Top, Bottom,
      * OnePiece, and so the mid-layer) must be tagged for the day's occasion or have no occasion
      * tags; under NOT_TOO_WARM no HEAVY item on a day whose high is at least
-     * [Warmth.HEAVY_EXCLUDED_FROM_C].
+     * [Warmth.HEAVY_EXCLUDED_FROM_C]. Whatever is kept, no open footwear when the low is below
+     * [Warmth.OPEN_FOOTWEAR_EXCLUDED_BELOW_LOW_C] (spec resolution 12).
      */
     private fun allowedToday(item: EngineItem, plan: DayPlan, kept: Set<Requirement>): Boolean {
+        if (isOpenOnColdDay(item, plan)) return false
         if (Requirement.OCCASION in kept && item.outfitRole in CORE_ROLES) {
             val occasion = plan.occasion
             if (occasion != null && item.occasionIds.isNotEmpty() && occasion.id !in item.occasionIds) return false
@@ -666,6 +669,12 @@ class OutfitRecommendationEngine private constructor(
             if (highC != null && highC >= Warmth.HEAVY_EXCLUDED_FROM_C) return false
         }
         return true
+    }
+
+    /** Open footwear on a day whose low is below [Warmth.OPEN_FOOTWEAR_EXCLUDED_BELOW_LOW_C]. */
+    private fun isOpenOnColdDay(item: EngineItem, plan: DayPlan): Boolean {
+        val lowC = plan.lowC ?: return false
+        return lowC < Warmth.OPEN_FOOTWEAR_EXCLUDED_BELOW_LOW_C && Slots.isOpenFootwear(item)
     }
 
     private enum class SlotKind { MID_LAYER, OUTERWEAR, FOOTWEAR, WARMTH_ACCESSORY, ACCESSORY }

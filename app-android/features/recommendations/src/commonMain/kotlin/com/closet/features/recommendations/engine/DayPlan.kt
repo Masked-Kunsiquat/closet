@@ -86,6 +86,13 @@ object Warmth {
     /** Heavy items are excluded when the unadjusted high is at least this (C). */
     const val HEAVY_EXCLUDED_FROM_C = 22.0
 
+    /**
+     * Open footwear (see [Slots.isOpenFootwear]) is never usable when the day's low is below this
+     * (C). Owner decision (spec resolution 12): sandals and slippers on a cold day are a poor
+     * suggestion whatever else the wardrobe offers.
+     */
+    const val OPEN_FOOTWEAR_EXCLUDED_BELOW_LOW_C = 10.0
+
     /** Rain matters only when the effective low is below this (C). */
     const val RAIN_BELOW_LOW_C = 20.0
 
@@ -98,12 +105,16 @@ object Slots {
     val MID_LAYER_SUBCATEGORIES = setOf("Sweater", "Cardigan", "Hoodie", "Sweatshirt")
     val BASE_TOP_SUBCATEGORIES = setOf("T-Shirt", "Shirt", "Polo", "Blouse", "Tank Top", "Bodysuit")
     val WARMTH_ACCESSORY_SUBCATEGORIES = setOf("Scarf", "Hat/Cap")
+    val OPEN_FOOTWEAR_SUBCATEGORIES = setOf("Sandals", "Slippers")
 
     fun isMidLayer(item: EngineItem): Boolean =
         item.outfitRole == "Top" && item.subcategoryName in MID_LAYER_SUBCATEGORIES
 
     fun isBaseTop(item: EngineItem): Boolean =
         item.outfitRole == "Top" && item.subcategoryName in BASE_TOP_SUBCATEGORIES
+
+    fun isOpenFootwear(item: EngineItem): Boolean =
+        item.outfitRole == "Footwear" && item.subcategoryName in OPEN_FOOTWEAR_SUBCATEGORIES
 
     fun isWarmthAccessory(item: EngineItem): Boolean =
         item.outfitRole == "Accessory" && item.subcategoryName in WARMTH_ACCESSORY_SUBCATEGORIES

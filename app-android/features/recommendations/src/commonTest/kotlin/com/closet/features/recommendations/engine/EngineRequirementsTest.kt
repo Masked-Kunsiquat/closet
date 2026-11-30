@@ -372,4 +372,68 @@ class EngineRequirementsTest {
         val combo = OutfitCombo(listOf(top(2, "Sweater", WarmthLevel.MEDIUM), item(3, "Bottom", subcategoryName = "Trousers")), 1.0)
         assertEquals(setOf(2L, 3L), combo.core())
     }
+
+    // =========================================================================
+    // Open footwear on a cold day (resolution 12)
+    // =========================================================================
+
+    private fun shoeWardrobe(vararg shoes: Pair<Long, String>) = listOf(
+        top(1, "T-Shirt"), top(2, "Shirt"),
+        item(3, "Bottom", subcategoryName = "Jeans"),
+        item(4, "Outerwear", subcategoryName = "Coat", warmthLevel = WarmthLevel.WARM),
+    ) + shoes.map { (id, sub) -> item(id, "Footwear", subcategoryName = sub) }
+
+    private fun List<OutfitCombo>.hasSandals() = any { r -> r.items.any { it.id == 6L } }
+
+    @Test
+    fun `no sandals at a cold low when boots are owned`() {
+        val input = engineInput(
+            candidates = shoeWardrobe(5L to "Boots", 6L to "Sandals"),
+            weather = weather(tempLow = 4.0, tempHigh = 8.0),
+        )
+        val results = engine.recommend(input, topN = 10, shownPage = false)
+        assertTrue(results.isNotEmpty())
+        assertFalse(results.hasSandals(), "sandals on a cold day: ${results.ids()}")
+        assertTrue(results.all { r -> r.items.any { it.id == 5L } })
+    }
+
+    @Test
+    fun `sandals only at a cold low relaxes footwear and still shows no sandals`() {
+        val input = engineInput(
+            candidates = shoeWardrobe(6L to "Sandals", 7L to "Slippers"),
+            weather = weather(tempLow = 4.0, tempHigh = 8.0),
+        )
+        val detailed = engine.recommendDetailed(input, topN = 10, shownPage = false)
+        assertTrue(detailed.combos.isNotEmpty())
+        assertTrue(FOOTWEAR in detailed.relaxed, "relaxed: ${detailed.relaxed}")
+        detailed.combos.forEach { r -> assertTrue(r.items.none { it.outfitRole == "Footwear" }, r.key().toString()) }
+    }
+
+    @Test
+    fun `sandals can appear at a mild low`() {
+        val input = engineInput(
+            candidates = shoeWardrobe(5L to "Boots", 6L to "Sandals"),
+            weather = weather(tempLow = 12.0, tempHigh = 18.0),
+        )
+        val results = engine.recommend(input, topN = 20, shownPage = false)
+        assertTrue(results.hasSandals(), "results: ${results.ids()}")
+    }
+
+    @Test
+    fun `the open shoe rule does not apply with no temperatures known`() {
+        val input = engineInput(candidates = shoeWardrobe(6L to "Sandals"))
+        val results = engine.recommend(input, topN = 20, shownPage = false)
+        assertTrue(results.hasSandals(), "results: ${results.ids()}")
+    }
+
+    @Test
+    fun `meetsAll rejects an open shoe on a cold day whatever is kept`() {
+        val input = engineInput(
+            candidates = shoeWardrobe(5L to "Boots", 6L to "Sandals"),
+            weather = weather(tempLow = 4.0, tempHigh = 8.0),
+        )
+        val plan = planDay(input)
+        val outfit = listOf(top(1, "T-Shirt"), item(3, "Bottom", subcategoryName = "Jeans"), item(6, "Footwear", subcategoryName = "Sandals"))
+        assertFalse(engine.meetsAll(outfit, plan, emptySet()))
+    }
 }
