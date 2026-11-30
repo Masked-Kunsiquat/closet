@@ -1,6 +1,8 @@
 # Two-stage engine scoreboard: before and after (#147)
 
-Before: the baseline recorded on the pre-PR engine (b4826d13). After: engine commit dfda3816. That is the two-stage engine plus the base-core ruling (a mid-layer over a base top is not part of an outfit's core for diversity and exclusion) and the owner's calibration decisions below (including resolution 12, no open shoes on a cold day), measured with the scoreboard's updated hit rule. The later hat fix (60a727ef: a scarf or hat is an ordinary accessory when the day needs no warmth) left every number unchanged.
+Before: the baseline recorded on the pre-PR engine (b4826d13). After: engine commit dfda3816. That is the two-stage engine plus the base-core ruling (a mid-layer over a base top is not part of an outfit's core for diversity and exclusion) and the owner's calibration decisions below (including resolution 12, no open shoes on a cold day), measured with the scoreboard's updated hit rule. The later hat fix (60a727ef: a scarf or hat is an ordinary accessory when the day needs no warmth) left every number unchanged. The CodeRabbit fixes (fa3398e2: one centi-clo rounding for the planner and assembly, an owned warmth bound built by assembly's core and slot rules, a warmth fit that waits for shoes and accessories that add insulation, and duplicate removal that keeps items of different warmth or rain-readiness apart) also left every number unchanged.
+
+The before hit@10 count was recorded under the old hit rule, and is unaffected by the hit-rule change (resolution 11): the pre-PR engine's suggested core was always exactly one Top + one Bottom, or one OnePiece (it had no mid-layer slot), so stripping a mid-layer over another top changes nothing for it, and the comparison is same-definition.
 Rates are fails/applicable (shown suggestions, up to 3 per evaluation day; THREE_DIFFER per day).
 Lower is better except hit@10.
 
