@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** The engine first decides what today requires (stage 1), builds only outfits that meet it, relaxes the fewest requirements when nothing does, and ranks what passes by taste (stage 2). This adds a mid-layer, a warmth-accessory slot, and a page of three outfits that really differ.
+**Goal:** The engine first decides what today requires (stage 1), builds only outfits that meet it, relaxes the least important requirements when nothing does, and ranks what passes by taste (stage 2). This adds a mid-layer, a warmth-accessory slot, and a page of three outfits that really differ.
 
 **Architecture:**
 - **Day plan.** A pure `planDay` turns the weather, the requested occasion and what the user owns into a set of active requirements, plus a warmth need in clo.
@@ -29,7 +29,7 @@
 - Dirty items are usable only when `EngineInput.includeWash` is true; never otherwise, on any rung.
 
 **Requirements and relaxation**
-- Requirement priority, from most to least important: `OCCASION`, `FOOTWEAR`, `WARMTH`, `RAIN`, `NOT_TOO_WARM`. Relaxation drops the fewest (spec resolution 1).
+- Requirement priority, from most to least important: `OCCASION`, `FOOTWEAR`, `WARMTH`, `RAIN`, `NOT_TOO_WARM`. Relaxation keeps requirements greedily in this order and drops those that can't be kept: the least important go first, not the fewest by count. This is a lexicographically preferred relaxation (Junker, QuickXplain, AAAI 2004) (spec resolution 1).
 - A requirement is triggered by what the user owns (Active items, clean or dirty), not by what is clean today (resolution 2).
 - Occasion applies to core items only: Top, Bottom, OnePiece, and the mid-layer. A core item with no occasion tags matches any occasion (resolution 3).
 - The requirement set is chosen against the shown page size `TOP_N` (3), with no exclusion and no jitter. So Regenerate and the AI path's 25 reuse the same set (resolution 6).
@@ -39,8 +39,9 @@
 - Base-top subcategories: `T-Shirt`, `Shirt`, `Polo`, `Blouse`, `Tank Top`, `Bodysuit`.
 - Warmth-accessory subcategories: `Scarf`, `Hat/Cap`.
 - The footwear requirement is off for the seeded occasion `Loungewear`.
-- Rain requires `weather.isRaining` and an effective mean below `20.0` °C.
-- Heavy items are excluded when the (unadjusted) mean is at least `22.0` °C.
+- Warmth, not-too-warm and rain use the day's **low**, because people dress for the cold start of the day (Schiavon & Lee 2013 found the 6 a.m. temperature the best predictor of clothing). The mid-layer can come off later; a layer left at home can't be added.
+- Rain requires `weather.isRaining` and an effective low below `20.0` °C.
+- Heavy items are excluded when the (unadjusted) **high** is at least `22.0` °C.
 
 **Tests and process**
 - Backticked test names must not contain commas (`iosCompileCheck` rejects them).
@@ -50,7 +51,7 @@
 ## Review Focus
 
 1. **A wardrobe with no footwear and no outerwear on a cold rainy day** must still return outfits, relaxed, whenever a core exists. Never return an empty page because a requirement can't be met. Test: Task 5, `cold rain with only tops and bottoms still returns a page`.
-2. **Partial weather.** With only one temperature known, the mean is that temperature; with both null there is no warmth, not-too-warm or rain requirement. Test: Task 1, `one known temperature is the mean` and `no temperatures means no weather requirements`.
+2. **Partial weather.** With only one temperature known, it is both the low and the high; with both null there is no warmth, not-too-warm or rain requirement. Test: Task 1, `one known temperature is the mean` and `no temperatures means no weather requirements`.
 3. **Regenerate after exclusion has used up the chosen requirement set** must cycle on that same set, never drop to a looser one. Test: Task 5, `exclusion never changes the kept requirements`.
 4. **Wash switch on with a wardrobe that is mostly dirty.** Outfits come back, and an otherwise equal clean outfit ranks first. Test: Task 3, `a dirty item ranks an outfit below its clean twin`.
 5. **The mid-layer is only ever placed over a base top,** and is never the core's own top. Test: Task 4, `no mid-layer over a sweater core or a one-piece`.
@@ -79,14 +80,14 @@
   - Update the `EngineInput.candidates` KDoc: it now holds every Active item; the engine applies wash, occasion and weather itself.
 - Produces in `DayPlan.kt`:
   - `enum class Requirement { OCCASION, FOOTWEAR, WARMTH, RAIN, NOT_TOO_WARM }`, declared in priority order (most important first). Its KDoc says that order is the greedy keep order.
-  - `data class DayPlan(val active: Set<Requirement>, val occasion: EngineOccasion?, val warmthNeedClo: Double?, val meanC: Double?)`, with `companion val NONE = DayPlan(emptySet(), null, null, null)`.
+  - `data class DayPlan(val active: Set<Requirement>, val occasion: EngineOccasion?, val warmthNeedClo: Double?, val lowC: Double?, val highC: Double?)`, with `companion val NONE = DayPlan(emptySet(), null, null, null, null)`.
   - `object Warmth`:
     - `fun clo(level: WarmthLevel): Double`;
     - `fun outfitClo(items: List<EngineItem>): Double`, the sum of `clo(warmthLevel)`;
-    - `fun need(meanC: Double, windy: Boolean): Double`;
+    - `fun need(lowC: Double, windy: Boolean): Double`;
     - `const val NOT_TOO_WARM_MARGIN_CLO = 0.45`;
     - `const val HEAVY_EXCLUDED_FROM_C = 22.0`;
-    - `const val RAIN_BELOW_MEAN_C = 20.0`;
+    - `const val RAIN_BELOW_LOW_C = 20.0`;
     - `const val WIND_CHILL_C = 3.0`.
   - `object Slots`:
     - `val MID_LAYER_SUBCATEGORIES`;
@@ -99,27 +100,28 @@
 
 **Values (the builder fixes these; each is documented in KDoc as calibrated):**
 - **`clo`:** NONE 0.0, LIGHT 0.25, MEDIUM 0.45, WARM 0.75, HEAVY 1.05. The ordering follows ASHRAE garment insulation as cited in `ItemWarmth`.
-- **`need`:** `max(0.0, 0.04 * (18.0 - effective))`, where `effective = meanC - (if (windy) WIND_CHILL_C else 0.0)`. That is 0 at 18 °C and above, 0.32 at 10 °C, 0.72 at 0 °C and 1.12 at −10 °C. The KDoc says why this was chosen: a sweater suffices at 10 °C, a coat at 0 °C, and a coat plus sweater at −10 °C.
+- **`need`:** `max(0.0, 0.04 * (18.0 - effective))`, where `effective = lowC - (if (windy) WIND_CHILL_C else 0.0)`. That is 0 at 18 °C and above, 0.32 at 10 °C, 0.72 at 0 °C and 1.12 at −10 °C. The KDoc says why this was chosen: a sweater suffices at 10 °C, a coat at 0 °C, and a coat plus sweater at −10 °C. It also cites Schiavon & Lee (2013, the ASHRAE 55 clothing model) as a cross-check: its cold-side slope is about 0.036 clo per °C, measured indoors, so it checks the shape and is not the source.
 
 **`planDay` rules:**
-- **Mean temperature.** `meanC` is `(low + high) / 2`; with one temperature known it is that one; with none known, or `weather == null`, it is null.
+- **Low and high.** `lowC = tempLow ?: tempHigh` and `highC = tempHigh ?: tempLow`; with none known, or `weather == null`, both are null.
 - **OCCASION** is active when `input.occasion != null`.
 - **FOOTWEAR** is active when some candidate has the Footwear role and `occasion?.name != "Loungewear"`.
-- **When `meanC` is non-null:**
-  - `warmthNeedClo = need(meanC, windy)`.
+- **When `lowC` is non-null:**
+  - `warmthNeedClo = need(lowC, windy)`.
   - **NOT_TOO_WARM** is always active.
   - **WARMTH** is active when `warmthNeedClo > 0` and the owned bound reaches it. The owned bound is the largest clo per slot summed over the slots: top, mid-layer, outerwear and warmth accessory. Candidates count whether clean or dirty.
-  - **RAIN** is active when `isRaining`, the effective mean is below `RAIN_BELOW_MEAN_C`, and some candidate with the Outerwear or Footwear role is `rainReady`.
+  - **RAIN** is active when `isRaining`, the effective low is below `RAIN_BELOW_LOW_C`, and some candidate with the Outerwear or Footwear role is `rainReady`.
 
 - [ ] **Step 1: Write the failing tests** in `DayPlanTest.kt`. Each one asserts exact values:
   - `need is zero at 18 degrees and above`: `need(18.0, false) == 0.0` and `need(25.0, false) == 0.0`.
   - `need follows the calibrated slope`: `need(10.0, false)` is 0.32 within 1e-9; `need(0.0, false)` is 0.72; `need(-10.0, false)` is 1.12.
-  - `wind lowers the effective mean by three degrees`: `need(10.0, true) == need(7.0, false)`.
+  - `wind lowers the effective temperature by three degrees`: `need(10.0, true) == need(7.0, false)`.
   - `clo is strictly ordered by level`: the `WarmthLevel.entries.map(Warmth::clo)` values are strictly increasing, starting at 0.0.
-  - `one known temperature is the mean`: `planDay(engineInput(weather = weather(tempLow = 4.0)))` gives `meanC == 4.0`, and with only `tempHigh = 4.0` also 4.0.
+  - `one known temperature is both low and high`: `planDay(engineInput(weather = weather(tempLow = 4.0)))` gives `lowC == 4.0` and `highC == 4.0`, and the same with only `tempHigh = 4.0`.
+  - `warmth follows the low, not the mean`: with `tempLow = 2.0`, `tempHigh = 16.0`, no wind, `warmthNeedClo == need(2.0, false)` (0.64).
   - `no temperatures means no weather requirements`: weather with both temperatures null and raining, plus a rain-ready boot, gives `active` with none of WARMTH, NOT_TOO_WARM or RAIN, and `warmthNeedClo == null`.
   - `rain requires owned rain gear`: at 8 °C with rain, with no rain-ready outerwear or footwear, RAIN is not active; adding a dirty (`isClean = false`) rain-ready Raincoat makes it active.
-  - `warm rain needs no rain gear`: at a 21 °C mean with rain and rain gear owned, RAIN is not active.
+  - `warm rain needs no rain gear`: with a 21 °C low, rain, and rain gear owned, RAIN is not active.
   - `warmth needs an owned way to reach it`: at −10 °C, a wardrobe with only T-shirts and trousers has no WARMTH requirement; adding a Coat (WARM) and a Sweater (MEDIUM) makes WARMTH active.
   - `loungewear needs no shoes`: owned footwear with `occasion = EngineOccasion(9, "Loungewear")` leaves FOOTWEAR inactive, while `EngineOccasion(2, "Casual")` makes it active.
   - `slots classify seeded subcategories`:
@@ -245,7 +247,7 @@
   - **FOOTWEAR** removes the "none" option from the footwear slot.
   - **RAIN:** a partial past the footwear slot must contain a rain-ready Outerwear or Footwear item.
   - **WARMTH:** a partial or core is dropped when its `outfitClo` plus the largest clo still addable from its remaining slots is below `plan.warmthNeedClo`.
-  - **NOT_TOO_WARM:** a partial or core is dropped when `outfitClo > need + NOT_TOO_WARM_MARGIN_CLO`, and HEAVY items are dropped from every slot when `meanC >= HEAVY_EXCLUDED_FROM_C`.
+  - **NOT_TOO_WARM:** a partial or core is dropped when `outfitClo > need + NOT_TOO_WARM_MARGIN_CLO`, and HEAVY items are dropped from every slot when `highC >= HEAVY_EXCLUDED_FROM_C`.
 - **When pruning happens:** before each `select`, so infeasible partials never take a beam place.
 - **The same guarantee at the end:** every complete outfit meets every kept requirement. Also assert this in a test-only helper `meetsAll(items, plan, kept)`, which is `internal` in the engine.
 
@@ -298,7 +300,7 @@ The `StageTwoContext` is:
 - [ ] **Step 2: Run and see them fail.** `./gradlew :features:recommendations:jvmTest --tests "*EngineRelaxationTest*" --console=plain -q` should FAIL.
 - [ ] **Step 3: Implement** as specified.
 - [ ] **Step 4: Run** `./gradlew :features:recommendations:jvmTest --console=plain -q`. It should PASS. `EnginePerformanceTest` must stay under 1 second. If it doesn't, cap the feasibility passes at default beams (no widening) before any other change, and record what was done in the task report.
-- [ ] **Step 5: Commit.** `feat(recs): relax the fewest requirements when the page can't be filled (#147)`
+- [ ] **Step 5: Commit.** `feat(recs): relax the least important requirements when the page can't be filled (#147)`
 
 ### Task 6: Page diversity, and the callers ask for the shown page
 
