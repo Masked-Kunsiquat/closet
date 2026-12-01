@@ -35,6 +35,19 @@ class ItemWarmthTest {
     }
 
     @Test
+    fun `a trench coat is rain ready whatever the material`() {
+        assertTrue(rain("Outerwear", "Trench Coat", "Cotton"))
+        assertTrue(rain("Outerwear", "Trench Coat", "Silk"))
+        assertTrue(rain("Outerwear", "Trench Coat"))
+    }
+
+    @Test
+    fun `a trench coat derives the warmth of a coat`() {
+        assertEquals(warmth("Outerwear", "Coat", "Cotton"), warmth("Outerwear", "Trench Coat", "Cotton"))
+        assertEquals(warmth("Outerwear", "Coat", "Wool"), warmth("Outerwear", "Trench Coat", "Wool"))
+    }
+
+    @Test
     fun `a nylon jacket is rain ready and a cotton jacket is not`() {
         assertTrue(rain("Outerwear", "Jacket", "Nylon"))
         assertFalse(rain("Outerwear", "Jacket", "Cotton"))

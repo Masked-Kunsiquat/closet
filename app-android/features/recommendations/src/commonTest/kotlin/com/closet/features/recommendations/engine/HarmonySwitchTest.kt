@@ -43,8 +43,7 @@ class HarmonySwitchTest {
         scoreCombo(
             items = items,
             itemScores = scores,
-            weather = weather(tempLow = 2.0, tempHigh = 8.0),
-            hasFootwearInPool = true,
+            context = StageTwoContext(Warmth.need(2.0, false), relaxedFootwearPreferred = true, relaxedRainPreferred = false),
             coWear = history,
         )
 

@@ -1,16 +1,21 @@
 package com.closet.features.recommendations.engine.learning
 
+import com.closet.core.data.weather.WarmthLevel
 import com.closet.features.recommendations.engine.CoWearStats
 import com.closet.features.recommendations.engine.EngineItem
 import com.closet.features.recommendations.engine.OutfitRecommendationEngine
+import com.closet.features.recommendations.engine.StageTwoContext
+import com.closet.features.recommendations.engine.Warmth
 import com.closet.features.recommendations.engine.inColors
 import com.closet.features.recommendations.engine.item
+import com.closet.features.recommendations.engine.warmthFit
 import com.closet.features.recommendations.engine.weather
 import kotlinx.datetime.DatePeriod
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.plus
 import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.ln
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -205,29 +210,68 @@ class HistoricalStratumBuilderTest {
     }
 
     @Test
-    fun `footwear and layering are constant within every stratum`() {
+    fun `footwear is zero and layering is the warmth fit for the logged weather`() {
+        // Two coats of different insulation (WARM 0.75, MEDIUM 0.45) on otherwise uninsulated
+        // items: an outfit's clo is 0, 0.45 or 0.75.
         val items = richWardrobe(tops = 6, bottoms = 6, shoes = 3, outerwear = 2, accessories = 3)
+            .map {
+                when (it.id) {
+                    500L -> it.copy(warmthLevel = WarmthLevel.WARM)
+                    501L -> it.copy(warmthLevel = WarmthLevel.MEDIUM)
+                    else -> it
+                }
+            }
         val strata = HistoricalStratumBuilder.buildStrata(items, mixedLogs())
+        val bare = emptyList<EngineItem>()
+        val coats = items.filter { it.outfitRole == "Outerwear" }.map { listOf(it) }
 
         assertEquals(24, strata.size)
         for (s in strata) {
             assertTrue(s.controlFeatures.isNotEmpty())
-            for (c in s.controlFeatures) {
-                assertEquals(
-                    s.chosenFeatures[TasteWeights.IDX_FOOTWEAR],
-                    c[TasteWeights.IDX_FOOTWEAR],
-                    "log ${s.logId} footwear",
-                )
-                assertEquals(
-                    s.chosenFeatures[TasteWeights.IDX_LAYERING],
-                    c[TasteWeights.IDX_LAYERING],
-                    "log ${s.logId} layering",
-                )
+            val need = when ((s.logId - 1000L) % 3) {
+                0L -> Warmth.need(0.0, false)
+                1L -> Warmth.need(24.0, false)
+                else -> null
+            }
+            val allowed = (coats + listOf(bare)).map { ln(warmthFit(it, need)) }.toSet()
+            for (f in s.controlFeatures + s.chosenFeatures) {
+                assertEquals(0.0, f[TasteWeights.IDX_FOOTWEAR], "log ${s.logId} footwear")
+                assertTrue(f[TasteWeights.IDX_LAYERING] in allowed, "log ${s.logId} layering")
             }
         }
-        // The fixture really exercises more than one footwear and layering value.
-        assertTrue(strata.map { it.chosenFeatures[TasteWeights.IDX_FOOTWEAR] }.distinct().size > 1)
-        assertTrue(strata.map { it.chosenFeatures[TasteWeights.IDX_LAYERING] }.distinct().size > 1)
+        // Cold logs really tell the coats from none, and layering varies within one stratum: the
+        // controls get their own warmth feature, not the chosen outfit's.
+        val cold = strata.filter { (it.logId - 1000L) % 3 == 0L }
+        val coldLayering = cold
+            .flatMap { s -> (s.controlFeatures + s.chosenFeatures).map { it[TasteWeights.IDX_LAYERING] } }
+            .toSet()
+        assertEquals(3, coldLayering.size)
+        assertTrue(
+            cold.any { s -> (s.controlFeatures + s.chosenFeatures).map { it[TasteWeights.IDX_LAYERING] }.toSet().size >= 2 },
+            "some cold stratum has distinct layering values",
+        )
+        assertTrue(
+            cold.any { s -> s.controlFeatures.any { it[TasteWeights.IDX_LAYERING] != s.chosenFeatures[TasteWeights.IDX_LAYERING] } },
+            "some cold control differs from its chosen outfit's layering",
+        )
+    }
+
+    @Test
+    fun `an item dirty today does not change a stratum`() {
+        val items = richWardrobe(tops = 6, bottoms = 6, shoes = 3, outerwear = 2, accessories = 3)
+        val logs = mixedLogs()
+        val worn = logs.flatMap { it.itemIds }.toSet()
+        val dirtyToday = items.map { if (it.id in worn) it.copy(isClean = false) else it }
+        assertTrue(dirtyToday.any { !it.isClean })
+
+        val clean = HistoricalStratumBuilder.buildStrata(items, logs)
+        val dirty = HistoricalStratumBuilder.buildStrata(dirtyToday, logs)
+        assertEquals(clean.size, dirty.size)
+        for ((c, d) in clean.zip(dirty)) {
+            assertEquals(c.chosenBaselineOffset, d.chosenBaselineOffset, "log ${c.logId} chosen offset")
+            assertContentEquals(c.controlBaselineOffsets, d.controlBaselineOffsets, "log ${c.logId} control offsets")
+            assertContentEquals(c.chosenFeatures, d.chosenFeatures, "log ${c.logId} chosen features")
+        }
     }
 
     @Test
@@ -241,8 +285,7 @@ class HistoricalStratumBuilderTest {
         fun score(core: List<EngineItem>) = engine.scoreCombo(
             items = core,
             itemScores = emptyMap(),
-            weather = null,
-            hasFootwearInPool = false,
+            context = StageTwoContext.NEUTRAL,
             coWear = CoWearStats.EMPTY,
         )
 

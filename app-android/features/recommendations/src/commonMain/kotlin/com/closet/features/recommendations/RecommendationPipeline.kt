@@ -7,12 +7,14 @@ import com.closet.core.data.dao.ItemPatternName
 import com.closet.core.data.dao.ItemRainSuitability
 import com.closet.core.data.dao.ItemTempPercentiles
 import com.closet.core.data.dao.ItemWindSuitability
+import com.closet.core.data.model.WashStatus
 import com.closet.core.data.repository.RecommendationRepository
 import com.closet.core.data.util.DataResult
 import com.closet.features.recommendations.engine.CoWearStats
 import com.closet.features.recommendations.engine.ColorHex
 import com.closet.features.recommendations.engine.EngineInput
 import com.closet.features.recommendations.engine.EngineItem
+import com.closet.features.recommendations.engine.EngineOccasion
 import com.closet.features.recommendations.engine.EngineWeather
 import com.closet.features.recommendations.engine.OutfitCombo
 import com.closet.features.recommendations.engine.OutfitRecommendationEngine
@@ -36,11 +38,13 @@ internal data class PipelineRequest(
     val topN: Int,
     val exclude: Set<Set<Long>> = emptySet(),
     val jitter: Random,
+    val includeWash: Boolean = false,
+    val shownPage: Boolean = false,
 )
 
 /**
  * The data-gathering half of the recommendation flow, without the ViewModel: fetches the
- * hard-filtered candidates, runs the score queries in parallel, builds the [EngineInput] and
+ * candidates, runs the score queries in parallel, builds the [EngineInput] and
  * runs [OutfitRecommendationEngine.recommend]. Session state (exclusion wrap-around), AI
  * readiness and the AI scorer stay with the caller.
  *
@@ -58,9 +62,15 @@ internal class RecommendationPipeline(
         return recommend(input, request)
     }
 
-    /** Runs the engine once on an already-built [input], with [request]'s topN, exclusion and jitter. */
+    /** Runs the engine once on an already-built [input], with [request]'s topN, exclusion, jitter and shownPage. */
     fun recommend(input: EngineInput, request: PipelineRequest): List<OutfitCombo> =
-        engine.recommend(input, topN = request.topN, exclude = request.exclude, jitter = request.jitter)
+        engine.recommend(
+            input,
+            topN = request.topN,
+            exclude = request.exclude,
+            jitter = request.jitter,
+            shownPage = request.shownPage,
+        )
 
     /**
      * Builds the EngineInput without running the engine; null when there are no candidates.
@@ -71,16 +81,9 @@ internal class RecommendationPipeline(
     suspend fun engineInput(request: PipelineRequest): EngineInput? = coroutineScope {
         val today = request.today
         val weather = request.weather
-        val calendarSeason = seasonFor(today.month)
 
         // 1. Fetch candidates (sequential — item IDs are needed for subsequent queries)
-        val candidatesResult = recommendationRepository.getCandidates(
-            calendarSeason = calendarSeason,
-            tempLow = weather?.tempLowC,
-            tempHigh = weather?.tempHighC,
-            occasionId = request.occasionId
-        )
-        val candidates = candidatesResult.unwrapOrThrow("getCandidates")
+        val candidates = recommendationRepository.getCandidates().unwrapOrThrow("getCandidates")
         if (candidates.isEmpty()) return@coroutineScope null
 
         val itemIds = candidates.map { it.id }
@@ -125,6 +128,16 @@ internal class RecommendationPipeline(
         val occasionNamesDeferred = async {
             recommendationRepository.getItemOccasionNames(itemIds).unwrapOrThrow("getItemOccasionNames")
         }
+        val seasonNamesDeferred = async {
+            recommendationRepository.getItemSeasonNames(itemIds).unwrapOrThrow("getItemSeasonNames")
+        }
+        val occasionDeferred = async {
+            request.occasionId?.let { id ->
+                val name = recommendationRepository.getOccasionName(id).unwrapOrThrow("getOccasionName")
+                    ?: error("RecommendationPipeline: unknown occasion id $id")
+                EngineOccasion(id, name)
+            }
+        }
         val colorHexesDeferred = async {
             recommendationRepository.getItemColorHexes(itemIds).unwrapOrThrow("getItemColorHexes")
         }
@@ -156,8 +169,13 @@ internal class RecommendationPipeline(
         val lastWorn: List<ItemLastWorn> = lastWornDeferred.await()
         val colorFamilyRows: List<ItemColorFamily> = colorFamiliesDeferred.await()
         val patternNameRows: List<ItemPatternName> = patternNamesDeferred.await()
-        val occasionNamesMap: Map<Long, List<String>> = occasionNamesDeferred.await()
-            .groupBy({ it.clothingItemId }, { it.occasionName })
+        val occasionRows = occasionNamesDeferred.await()
+        val occasionNamesMap: Map<Long, List<String>> =
+            occasionRows.groupBy({ it.clothingItemId }, { it.occasionName })
+        val occasionIdsMap: Map<Long, Set<Long>> =
+            occasionRows.groupBy({ it.clothingItemId }, { it.occasionId }).mapValues { it.value.toSet() }
+        val seasonNamesMap: Map<Long, Set<String>> = seasonNamesDeferred.await()
+            .groupBy({ it.clothingItemId }, { it.seasonName }).mapValues { it.value.toSet() }
         val colorHexesMap: Map<Long, List<ColorHex>> = colorHexesDeferred.await()
             .groupBy({ it.clothingItemId }, { it.toColorHex() })
         val subcategoryNamesMap: Map<Long, String> = subcategoryNamesDeferred.await()
@@ -234,6 +252,9 @@ internal class RecommendationPipeline(
                 formalityLevel = formalityLevel(occasionNamesMap[item.id] ?: emptyList()),
                 subcategoryName = subcategoryNamesMap[item.id],
                 materials = materialNamesMap[item.id] ?: emptySet(),
+                isClean = item.washStatus == WashStatus.Clean.label,
+                occasionIds = occasionIdsMap[item.id] ?: emptySet(),
+                seasonNames = seasonNamesMap[item.id] ?: emptySet(),
             ).withEffectiveWeather(
                 warmthOverride = item.warmthOverride,
                 rainReadyOverride = item.rainReadyOverride,
@@ -259,6 +280,9 @@ internal class RecommendationPipeline(
             itemNeighbors = itemNeighbors,
             subcategoryCoWear = subcategoryCoWear,
             tasteWeights = tasteWeights,
+            occasion = occasionDeferred.await(),
+            calendarSeason = seasonFor(today.month),
+            includeWash = request.includeWash,
         )
     }
 }

@@ -80,7 +80,7 @@ object DatabaseSeeder {
         val mapping = mapOf(
             1L to listOf("T-Shirt", "Tank Top", "Blouse", "Shirt", "Polo", "Sweater", "Hoodie", "Sweatshirt", "Cardigan", "Bodysuit"),
             2L to listOf("Jeans", "Trousers/Slacks", "Chinos", "Shorts", "Skirt", "Leggings", "Joggers/Sweatpants"),
-            3L to listOf("Jacket", "Coat", "Blazer", "Vest", "Raincoat"),
+            3L to listOf("Jacket", "Coat", "Blazer", "Vest", "Raincoat", "Trench Coat"),
             4L to listOf("Dress", "Romper", "Jumpsuit"),
             5L to listOf("Sneakers", "Boots", "Sandals", "Dress Shoes", "Slippers"),
             6L to listOf("Belt", "Hat/Cap", "Scarf", "Sunglasses", "Watch", "Jewelry", "Tie", "Cufflinks"),

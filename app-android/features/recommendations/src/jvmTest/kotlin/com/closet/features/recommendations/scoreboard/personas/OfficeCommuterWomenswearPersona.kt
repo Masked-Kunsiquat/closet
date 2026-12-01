@@ -76,7 +76,7 @@ object OfficeCommuterWomenswearPersona {
             FixtureItem("black-blazer", "Black open-front blazer", "Outerwear", "Blazer",
                 listOf("#212222" to 0.809),
                 setOf("Polyester"), setOf("Spring", "Fall", "Winter"), setOf("Work/Business"), 1, false, 4),
-            FixtureItem("cream-trench", "Cream belted trench coat", "Outerwear", "Coat",
+            FixtureItem("cream-trench", "Cream belted trench coat", "Outerwear", "Trench Coat",
                 listOf("#F1E5CB" to 0.911),
                 setOf("Cotton"), setOf("Spring", "Fall"), setOf("Casual", "Work/Business"), 2, true, 4),
             FixtureItem("navy-cardigan", "Navy v-neck cardigan", "Tops", "Cardigan",

@@ -6,10 +6,11 @@ import com.closet.features.recommendations.engine.ColorHex
 import com.closet.features.recommendations.engine.EngineItem
 import com.closet.features.recommendations.engine.OutfitRecommendationEngine
 import com.closet.features.recommendations.engine.PairScorer
+import com.closet.features.recommendations.engine.StageTwoContext
+import com.closet.features.recommendations.engine.Warmth
 import com.closet.features.recommendations.engine.engineInput
 import com.closet.features.recommendations.engine.inColors
 import com.closet.features.recommendations.engine.item
-import com.closet.features.recommendations.engine.weather
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.test.Test
@@ -74,8 +75,7 @@ class TasteWeightsScoringTest {
         val x = OutfitFeatureExtractor.extract(
             items = items,
             itemScores = emptyMap(),
-            weather = null,
-            hasFootwearInPool = false,
+            context = StageTwoContext.NEUTRAL,
             coWear = CoWearStats.EMPTY,
         )
         assertEquals(10, x.size)
@@ -98,8 +98,8 @@ class TasteWeightsScoringTest {
         val w = PairScorer.history(a, b, coWear).weight
         assertTrue(w > 0.0 && w < 1.0, "W must be strictly between 0 and 1, was $w")
 
-        val none = OutfitFeatureExtractor.extract(items, emptyMap(), null, false, CoWearStats.EMPTY)
-        val x = OutfitFeatureExtractor.extract(items, emptyMap(), null, false, coWear)
+        val none = OutfitFeatureExtractor.extract(items, emptyMap(), StageTwoContext.NEUTRAL, CoWearStats.EMPTY)
+        val x = OutfitFeatureExtractor.extract(items, emptyMap(), StageTwoContext.NEUTRAL, coWear)
         assertTrue(none[8] > 0.0 && none[9] > 0.0)
         assertEquals((1.0 - w) * none[8], x[8], 1e-12)
         assertEquals((1.0 - w) * none[9], x[9], 1e-12)
@@ -132,11 +132,11 @@ class TasteWeightsScoringTest {
         val itemScores = items.associate { it.id to 1.0 }
 
         // With W = 0, exp(DEFAULT.dot(features)) must equal legacy scoreCombo exactly
+        val context = StageTwoContext(null, relaxedFootwearPreferred = true, relaxedRainPreferred = false)
         val features = OutfitFeatureExtractor.extract(
             items = items,
             itemScores = itemScores,
-            weather = null,
-            hasFootwearInPool = true,
+            context = context,
             coWear = CoWearStats.EMPTY,
         )
         // The learned-only features (8, 9) are outside the legacy blend; the offset in baselineOffset absorbs them.
@@ -145,8 +145,7 @@ class TasteWeightsScoringTest {
         val legacyScore = engine.scoreCombo(
             items = items,
             itemScores = itemScores,
-            weather = null,
-            hasFootwearInPool = true,
+            context = context,
             coWear = CoWearStats.EMPTY,
             tasteWeights = TasteWeights.DEFAULT,
         )
@@ -186,21 +185,21 @@ class TasteWeightsScoringTest {
         )
         val items = listOf(top, bottom)
         val itemScores = mapOf(1L to 0.9, 2L to 0.7)
-        val coldWeather = weather(tempLow = -2.0, tempHigh = 2.0)
+        // A cold day, short of warmth, with both relaxed preferences unmet: the warmth fit and the
+        // relaxed terms are live (the dirty term is not a feature, and both items are clean).
+        val context = StageTwoContext(Warmth.need(-2.0, false), relaxedFootwearPreferred = true, relaxedRainPreferred = true)
 
         val legacyScore = engine.scoreCombo(
             items = items,
             itemScores = itemScores,
-            weather = coldWeather,
-            hasFootwearInPool = true,
+            context = context,
             coWear = CoWearStats.EMPTY,
             tasteWeights = TasteWeights.DEFAULT,
         )
         val features = OutfitFeatureExtractor.extract(
             items = items,
             itemScores = itemScores,
-            weather = coldWeather,
-            hasFootwearInPool = true,
+            context = context,
             coWear = CoWearStats.EMPTY,
         )
         val expDotScore = exp(TasteWeights.DEFAULT.dot(features))

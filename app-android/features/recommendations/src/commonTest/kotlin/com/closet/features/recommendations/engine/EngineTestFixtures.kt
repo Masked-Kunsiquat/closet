@@ -5,6 +5,7 @@ import com.closet.core.data.dao.ItemLastWorn
 import com.closet.core.data.dao.ItemRainSuitability
 import com.closet.core.data.dao.ItemTempPercentiles
 import com.closet.core.data.dao.ItemWindSuitability
+import com.closet.core.data.weather.WarmthLevel
 import kotlinx.datetime.LocalDate
 
 // Shared data builders for the engine tests (OutfitRecommendationEngineTest, EngineRankingTest).
@@ -20,6 +21,11 @@ internal fun item(
     formalityLevel: Double? = null,
     subcategoryName: String? = null,
     materials: Set<String> = emptySet(),
+    isClean: Boolean = true,
+    occasionIds: Set<Long> = emptySet(),
+    seasonNames: Set<String> = emptySet(),
+    warmthLevel: WarmthLevel = WarmthLevel.NONE,
+    rainReady: Boolean = false,
 ) = EngineItem(
     id = id,
     name = "Item $id",
@@ -34,6 +40,11 @@ internal fun item(
     formalityLevel = formalityLevel,
     subcategoryName = subcategoryName,
     materials = materials,
+    warmthLevel = warmthLevel,
+    rainReady = rainReady,
+    isClean = isClean,
+    occasionIds = occasionIds,
+    seasonNames = seasonNames,
 )
 
 /**
@@ -74,6 +85,9 @@ internal fun engineInput(
     subcategoryCoWear: CoWearStats = CoWearStats.EMPTY,
     tasteWeights: com.closet.features.recommendations.engine.learning.TasteWeights =
         com.closet.features.recommendations.engine.learning.TasteWeights.DEFAULT,
+    occasion: EngineOccasion? = null,
+    calendarSeason: String? = null,
+    includeWash: Boolean = false,
 ) = EngineInput(
     candidates = candidates,
     tempPercentiles = tempPercentiles,
@@ -86,4 +100,7 @@ internal fun engineInput(
     itemNeighbors = itemNeighbors,
     subcategoryCoWear = subcategoryCoWear,
     tasteWeights = tasteWeights,
+    occasion = occasion,
+    calendarSeason = calendarSeason,
+    includeWash = includeWash,
 )

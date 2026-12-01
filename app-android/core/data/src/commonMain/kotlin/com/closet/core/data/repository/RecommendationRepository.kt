@@ -5,6 +5,7 @@ import com.closet.core.data.dao.ItemColorFamily
 import com.closet.core.data.dao.ItemColorHex
 import com.closet.core.data.dao.ItemCount
 import com.closet.core.data.dao.ItemOccasionName
+import com.closet.core.data.dao.ItemSeasonName
 import com.closet.core.data.dao.ItemPair
 import com.closet.core.data.dao.ItemLastWorn
 import com.closet.core.data.dao.ItemPatternName
@@ -55,22 +56,9 @@ class RecommendationRepository(
     private val recommendationDao: RecommendationDao
 ) {
 
-    /**
-     * Returns all Active + Clean clothing items that pass the season and optional
-     * occasion hard filters.
-     *
-     * @param calendarSeason Current calendar season name (e.g. "Winter").
-     * @param tempLow        Today's forecast low °C, or null if weather was skipped.
-     * @param tempHigh       Today's forecast high °C, or null if weather was skipped.
-     * @param occasionId     Required occasion ID, or null to skip the occasion filter.
-     */
-    suspend fun getCandidates(
-        calendarSeason: String,
-        tempLow: Double?,
-        tempHigh: Double?,
-        occasionId: Long?
-    ): DataResult<List<CandidateItem>> = runCatching {
-        recommendationDao.getCandidates(calendarSeason, tempLow, tempHigh, occasionId)
+    /** Returns every Active clothing item; the engine applies the season, occasion and wash filters. */
+    suspend fun getCandidates(): DataResult<List<CandidateItem>> = runCatching {
+        recommendationDao.getCandidates()
     }.toDataResult("getCandidates")
 
     /**
@@ -327,6 +315,19 @@ class RecommendationRepository(
             recommendationDao.getItemOccasionNames(itemIds)
         }.toDataResult("getItemOccasionNames")
     }
+
+    suspend fun getItemSeasonNames(
+        itemIds: List<Long>
+    ): DataResult<List<ItemSeasonName>> {
+        if (itemIds.isEmpty()) return DataResult.Success(emptyList())
+        return runCatching {
+            recommendationDao.getItemSeasonNames(itemIds)
+        }.toDataResult("getItemSeasonNames")
+    }
+
+    /** The name of occasion [id], or null when there is no such occasion. */
+    suspend fun getOccasionName(id: Long): DataResult<String?> =
+        runCatching { recommendationDao.getOccasionName(id) }.toDataResult("getOccasionName")
 
     suspend fun getItemColorHexes(
         itemIds: List<Long>

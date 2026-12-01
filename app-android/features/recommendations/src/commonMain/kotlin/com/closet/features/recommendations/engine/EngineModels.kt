@@ -25,7 +25,9 @@ import kotlinx.datetime.LocalDate
  *                          (Top / Bottom / OnePiece / Outerwear / Footwear / Accessory / Other).
  *                          Null when the item has no category.
  * @property warmthLayer    Value of categories.warmth_layer
- *                          (None / Base / Mid / Outer). Null when uncategorised.
+ *                          (None / Base / Mid / Outer). Null when uncategorised. Superseded by
+ *                          [warmthLevel]: the engine's scoring never reads it. The AI prompt uses it,
+ *                          and [WeatherFitPrior] reads it when deriving the rain-readiness prior.
  * @property colorFamilies  Set of color_family strings for the item's tagged colors.
  *                          Empty when no colors are tagged. Color harmony does not read it (it
  *                          reads [colorHexes]); it is kept for the family-level signals.
@@ -38,9 +40,15 @@ import kotlinx.datetime.LocalDate
  * @property subcategoryName Human-readable subcategory name (e.g. "Sweater", "Shorts"), or null if none.
  * @property materials      Set of tagged material names (e.g. "Wool", "Linen"). Empty when none tagged.
  * @property warmthLevel    Effective warmth: the user's override, else the derived level refined by wear
- *                          history ([EffectiveWeather.warmth]). Not read by the engine yet (PR 2 of #147).
+ *                          history ([EffectiveWeather.warmth]). [planDay] and [Warmth] read it for the
+ *                          day's warmth requirement and the outfit's insulation.
  * @property rainReady      Effective rain-readiness: the user's override, else the derived flag refined
- *                          by wear history ([EffectiveWeather.rainReady]). Not read by the engine yet.
+ *                          by wear history ([EffectiveWeather.rainReady]). [planDay] reads it for the
+ *                          rain requirement, and stage 2 for the relaxed rain preference.
+ * @property isClean        True when the item's wash status is Clean. Dirty items are usable only
+ *                          when [EngineInput.includeWash] is true.
+ * @property occasionIds    Ids of the occasions the item is tagged for. Empty means untagged.
+ * @property seasonNames    Names of the seasons the item is tagged for. Empty means untagged.
  */
 data class EngineItem(
     val id: Long,
@@ -58,6 +66,9 @@ data class EngineItem(
     val materials: Set<String> = emptySet(),
     val warmthLevel: WarmthLevel = WarmthLevel.NONE,
     val rainReady: Boolean = false,
+    val isClean: Boolean = true,
+    val occasionIds: Set<Long> = emptySet(),
+    val seasonNames: Set<String> = emptySet(),
 ) {
     /**
      * This item's [ColorHarmony.harmonyColor], computed once. It lives in the body so it stays out
@@ -94,20 +105,20 @@ data class ColorHex(
  * All DB queries have already been executed by the time this object is built.
  * The engine is pure: it performs no I/O and has no Android/DI dependencies.
  *
- * @property candidates       Items that passed the DAO hard filters (Active + Clean
- *                            + season/occasion). The engine re-applies an Active+Clean
- *                            guard as a safety check.
- * @property tempPercentiles  Map from item ID to pre-computed 10th/90th temp percentiles.
- *                            Items absent from the map have insufficient log data.
- * @property rainSuitability  Map from item ID to rain suitability row.
- *                            Items absent from the map have no log history.
- * @property windSuitability  Map from item ID to wind suitability row.
- *                            Items absent from the map have no log history.
+ * @property candidates       Every Active item. The engine applies wash status, occasion and
+ *                            weather itself.
+ * @property tempPercentiles  Map from item ID to pre-computed 10th/90th temp percentiles. The
+ *                            engine no longer reads it (warmth comes from [EngineItem.warmthLevel]);
+ *                            a follow-up removes it.
+ * @property rainSuitability  Map from item ID to rain suitability row. The engine no longer reads
+ *                            it (rain comes from [EngineItem.rainReady]); a follow-up removes it.
+ * @property windSuitability  Map from item ID to wind suitability row. The engine no longer reads
+ *                            it; a follow-up removes it.
  * @property lastWornDates    Map from item ID to last-worn date row.
  *                            Items absent are treated as "never worn" (highest tie-break priority).
  * @property weather          Today's weather conditions, or null if the weather sheet
- *                            was skipped. When null, all weather-based suitability signals
- *                            and layering validation are skipped.
+ *                            was skipped. When null there is no warmth need: no WARMTH, RAIN or
+ *                            NOT_TOO_WARM requirement ([planDay]) and no warmth fit.
  * @property today            Today's date, for the wear-recency multiplier. Null (the default)
  *                            disables recency scoring. Passed in so the engine never reads a clock.
  * @property coWear           Co-wear and saved-outfit statistics: the habit term of the outfit score.
@@ -116,6 +127,9 @@ data class ColorHex(
  * @property tasteWeights     Personalized taste weights learned from wear history, or
  *                            [com.closet.features.recommendations.engine.learning.TasteWeights.DEFAULT]
  *                            at cold start.
+ * @property occasion         The occasion the user picked, or null for none.
+ * @property calendarSeason   The calendar season name for the day, or null when unknown.
+ * @property includeWash      True when dirty items may be used.
  */
 data class EngineInput(
     val candidates: List<EngineItem>,
@@ -130,7 +144,13 @@ data class EngineInput(
     val subcategoryCoWear: CoWearStats = CoWearStats.EMPTY,
     val tasteWeights: com.closet.features.recommendations.engine.learning.TasteWeights =
         com.closet.features.recommendations.engine.learning.TasteWeights.DEFAULT,
+    val occasion: EngineOccasion? = null,
+    val calendarSeason: String? = null,
+    val includeWash: Boolean = false,
 )
+
+/** An occasion the user can dress for, by id and display name. */
+data class EngineOccasion(val id: Long, val name: String)
 
 /**
  * A cosine neighbor of an item with its cosine similarity in [-1.0, 1.0].
@@ -169,7 +189,10 @@ data class EngineWeather(
  *
  * @property items        The items that form this outfit. Guaranteed to satisfy category
  *                        completeness: (Top + Bottom) OR (OnePiece), with optional
- *                        Outerwear / Footwear / Accessory.
+ *                        Outerwear / Footwear / Accessory. A Top + Bottom outfit may hold a
+ *                        second Top, a mid-layer ([Slots.isMidLayer]) over a base top, and on a
+ *                        day that needs warmth a warmth accessory (scarf or hat) besides the
+ *                        general accessory.
  * @property score        Final outfit score: mean of item suitability scores × outfit-level
  *                        multipliers. Higher is better. Always > 0.
  * @property isAiSelected True when this combo was selected by the AI coherence scorer
@@ -185,6 +208,15 @@ data class OutfitCombo(
     val isAiSelected: Boolean = false,
     val reason: String? = null,
 )
+
+/**
+ * What [OutfitRecommendationEngine.recommendDetailed] returns.
+ *
+ * @property combos  The outfits, best first (what [OutfitRecommendationEngine.recommend] returns).
+ * @property relaxed The day's active requirements that were not kept, because keeping them would
+ *                   leave fewer outfits than the page could otherwise show.
+ */
+data class EngineResult(val combos: List<OutfitCombo>, val relaxed: Set<Requirement>)
 
 /**
  * Identity of a combo: the set of its item IDs. Used for exclusion of already-shown combos

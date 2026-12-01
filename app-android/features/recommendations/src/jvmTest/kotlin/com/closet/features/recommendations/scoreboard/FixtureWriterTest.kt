@@ -15,15 +15,25 @@ import kotlin.test.assertTrue
 
 class FixtureWriterTest {
 
+    private suspend fun candidates(env: ScoreboardDatabase) =
+        (RecommendationRepository(env.db.recommendationDao()).getCandidates() as DataResult.Success).data
+
+    /** Clean items tagged for Winter (or All Season) and for Work/Business, filtered here as the engine does. */
     private suspend fun candidateIds(env: ScoreboardDatabase): Set<Long> {
         val workId = env.db.lookupDao().getOccasions().first().first { it.name == "Work/Business" }.id
-        val result = RecommendationRepository(env.db.recommendationDao())
-            .getCandidates("Winter", null, null, workId)
-        return (result as DataResult.Success).data.map { it.id }.toSet()
+        val rows = candidates(env).filter { it.washStatus == WashStatus.Clean.label }
+        val ids = rows.map { it.id }
+        val dao = env.db.recommendationDao()
+        val seasons = dao.getItemSeasonNames(ids).groupBy({ it.clothingItemId }, { it.seasonName })
+        val occasions = dao.getItemOccasionNames(ids).groupBy({ it.clothingItemId }, { it.occasionId })
+        return ids.filter { id ->
+            val s = seasons[id].orEmpty()
+            ("Winter" in s || "All Season" in s) && workId in occasions[id].orEmpty()
+        }.toSet()
     }
 
     @Test
-    fun `written items are returned as candidates for their season and occasion`() = runTest {
+    fun `written items carry their season and occasion tags`() = runTest {
         ScoreboardDatabase().use { env ->
             val persona = MiniPersona.build()
             val written = FixtureWriter.write(env.db, persona)
@@ -37,13 +47,14 @@ class FixtureWriterTest {
     }
 
     @Test
-    fun `a dirty item is not a candidate`() = runTest {
+    fun `a dirty item is still a candidate but carries its wash status`() = runTest {
         ScoreboardDatabase().use { env ->
             val written = FixtureWriter.write(env.db, MiniPersona.build())
             val id = written.itemIds.getValue("white-oxford")
             assertTrue(id in candidateIds(env))
             env.db.clothingDao().updateWashStatus(id, WashStatus.Dirty.label, "2026-01-01T00:00:00Z")
             assertTrue(id !in candidateIds(env))
+            assertEquals(WashStatus.Dirty.label, candidates(env).first { it.id == id }.washStatus)
         }
     }
 

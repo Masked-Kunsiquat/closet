@@ -16,6 +16,7 @@ import com.closet.features.recommendations.ai.OutfitCoherenceScorer
 import com.closet.features.recommendations.engine.CoWearStats
 import com.closet.features.recommendations.engine.ColorHex
 import com.closet.features.recommendations.engine.core
+import com.closet.features.recommendations.engine.item as engineItem
 import com.closet.features.recommendations.engine.EngineInput
 import com.closet.features.recommendations.engine.OutfitCombo
 import com.closet.features.recommendations.engine.OutfitRecommendationEngine
@@ -58,7 +59,7 @@ class RecommendationViewModelSessionTest {
 
     private fun candidate(id: Long, role: String) = CandidateItem(
         id = id, name = "Item $id", imagePath = null, categoryId = null,
-        subcategoryId = id, outfitRole = role, warmthLayer = null,
+        subcategoryId = id, outfitRole = role, warmthLayer = null, washStatus = "Clean",
     )
 
     // Always returns null, so the AI path takes the programmatic fallback.
@@ -76,7 +77,7 @@ class RecommendationViewModelSessionTest {
         repo: RecommendationRepository = mockk<RecommendationRepository>(),
         engine: OutfitRecommendationEngine = OutfitRecommendationEngine(),
     ): RecommendationViewModel {
-        coEvery { repo.getCandidates(any(), any(), any(), any()) } returns DataResult.Success(
+        coEvery { repo.getCandidates() } returns DataResult.Success(
             listOf(candidate(1, "Top"), candidate(2, "Top"), candidate(3, "Bottom"), candidate(4, "Bottom"))
         )
         coEvery { repo.getTempPercentiles(any()) } returns DataResult.Success(emptyList())
@@ -92,6 +93,7 @@ class RecommendationViewModelSessionTest {
         coEvery { repo.getSavedItemCounts(any()) } returns DataResult.Success(emptyList())
         coEvery { repo.getSavedOutfitCount() } returns DataResult.Success(0)
         coEvery { repo.getItemOccasionNames(any()) } returns DataResult.Success(emptyList())
+        coEvery { repo.getItemSeasonNames(any()) } returns DataResult.Success(emptyList())
         coEvery { repo.getItemColorHexes(any()) } returns DataResult.Success(emptyList())
         coEvery { repo.getItemEmbeddings(any(), any()) } returns DataResult.Success(emptyMap())
         coEvery { repo.getItemEmbeddings(any()) } returns DataResult.Success(emptyMap())
@@ -142,7 +144,7 @@ class RecommendationViewModelSessionTest {
         val repo = mockk<RecommendationRepository>()
         val engine = mockk<OutfitRecommendationEngine>()
         val captured = slot<EngineInput>()
-        every { engine.recommend(capture(captured), any(), any(), any()) } returns emptyList()
+        every { engine.recommend(capture(captured), any(), any(), any(), any()) } returns emptyList()
         val vm = buildViewModel(aiReady = false, repo = repo, engine = engine)
         coEvery { repo.getCoWearPairs(any()) } returns DataResult.Success(listOf(ItemPair(1, 3, 4)))
         coEvery { repo.getItemLogCounts(any()) } returns
@@ -153,8 +155,8 @@ class RecommendationViewModelSessionTest {
         coEvery { repo.getSavedOutfitCount() } returns DataResult.Success(4)
         coEvery { repo.getItemOccasionNames(any()) } returns DataResult.Success(
             listOf(
-                ItemOccasionName(1, "Formal"), ItemOccasionName(1, "Casual"),
-                ItemOccasionName(1, "My Gala"), ItemOccasionName(2, "My Gala"),
+                ItemOccasionName(1, "Formal", 10), ItemOccasionName(1, "Casual", 11),
+                ItemOccasionName(1, "My Gala", 12), ItemOccasionName(2, "My Gala", 12),
             )
         )
         coEvery { repo.getItemColorHexes(any()) } returns DataResult.Success(
@@ -219,23 +221,20 @@ class RecommendationViewModelSessionTest {
     }
 
     @Test fun calendarSeasonComesFromTheClockMonth() {
-        val januaryRepo = mockk<RecommendationRepository>()
-        buildViewModel(
-            aiReady = false,
-            clock = FixedAppClock(Instant.parse("2031-01-10T12:00:00Z")),
-            repo = januaryRepo,
-        ).onWeatherConfirmed(weather)
-        coVerify(exactly = 1) { januaryRepo.getCandidates(any(), any(), any(), any()) }
-        coVerify(exactly = 1) { januaryRepo.getCandidates("Winter", any(), any(), any()) }
-
-        val julyRepo = mockk<RecommendationRepository>()
-        buildViewModel(
-            aiReady = false,
-            clock = FixedAppClock(Instant.parse("2031-07-10T12:00:00Z")),
-            repo = julyRepo,
-        ).onWeatherConfirmed(weather)
-        coVerify(exactly = 1) { julyRepo.getCandidates(any(), any(), any(), any()) }
-        coVerify(exactly = 1) { julyRepo.getCandidates("Summer", any(), any(), any()) }
+        fun seasonFor(instant: String): String? {
+            val engine = mockk<OutfitRecommendationEngine>()
+            val captured = slot<EngineInput>()
+            every { engine.recommend(capture(captured), any(), any(), any(), any()) } returns emptyList()
+            buildViewModel(
+                aiReady = false,
+                clock = FixedAppClock(Instant.parse(instant)),
+                repo = mockk<RecommendationRepository>(),
+                engine = engine,
+            ).onWeatherConfirmed(weather)
+            return captured.captured.calendarSeason
+        }
+        assertEquals("Winter", seasonFor("2031-01-10T12:00:00Z"))
+        assertEquals("Summer", seasonFor("2031-07-10T12:00:00Z"))
     }
 
     @Test fun regenerateShowsUnseenComboThenCycles() {
@@ -263,7 +262,7 @@ class RecommendationViewModelSessionTest {
     private fun echoChamberViewModel(withHistory: Boolean): RecommendationViewModel {
         val repo = mockk<RecommendationRepository>()
         val vm = buildViewModel(aiReady = false, repo = repo)
-        coEvery { repo.getCandidates(any(), any(), any(), any()) } returns DataResult.Success(
+        coEvery { repo.getCandidates() } returns DataResult.Success(
             listOf(1L, 2L, 3L).map { candidate(it, "Top") } + listOf(4L, 5L, 6L).map { candidate(it, "Bottom") }
         )
         if (withHistory) {
@@ -322,6 +321,53 @@ class RecommendationViewModelSessionTest {
         // (Recording the whole pool would exclude all 4 and restart the cycle with 3.)
         assertEquals(1, second.size)
         assertTrue(keys(second).none { it in keys(first) })
+    }
+
+    /** A mocked engine that returns [pool] from every recommend and records each call's page size and shownPage. */
+    private fun recordingEngine(
+        pool: List<OutfitCombo>,
+        calls: MutableList<Pair<Int, Boolean>>,
+    ): OutfitRecommendationEngine = mockk {
+        every { recommend(any(), any(), any(), any(), any()) } answers {
+            calls += secondArg<Int>() to arg<Boolean>(4)
+            pool
+        }
+        every { itemScore(any(), any()) } returns 1.0
+    }
+
+    @Test fun withoutAiTheEngineIsAskedForTheShownPage() {
+        val calls = mutableListOf<Pair<Int, Boolean>>()
+        buildViewModel(aiReady = false, engine = recordingEngine(emptyList(), calls)).onWeatherConfirmed(weather)
+        assertEquals(listOf(OutfitRecommendationEngine.TOP_N to true), calls)
+    }
+
+    @Test fun withAiTheEngineIsAskedForAPoolOf25() {
+        val calls = mutableListOf<Pair<Int, Boolean>>()
+        buildViewModel(aiReady = true, engine = recordingEngine(emptyList(), calls)).onWeatherConfirmed(weather)
+        assertEquals(listOf(25 to false), calls)
+    }
+
+    @Test fun aiFailureFallbackPicksTheShownPageFromThePool() {
+        fun combo(vararg ids: Long) = OutfitCombo(
+            ids.map { id ->
+                val role = when (id) {
+                    1L, 2L, 7L -> "Top"
+                    5L -> "Accessory"
+                    else -> "Bottom"
+                }
+                engineItem(id, role)
+            },
+            score = 1.0,
+        )
+        // take(3) would show 1+3 and 1+3+5, a one-item swap; the shown page skips the second.
+        val pool = listOf(combo(1, 3), combo(1, 3, 5), combo(2, 4), combo(7, 6))
+        val calls = mutableListOf<Pair<Int, Boolean>>()
+        val vm = buildViewModel(aiReady = true, engine = recordingEngine(pool, calls))
+        vm.onWeatherConfirmed(weather)
+        val page = results(vm)
+        assertEquals(listOf(setOf(1L, 3L), setOf(2L, 4L), setOf(6L, 7L)), keys(page))
+        assertEquals(OutfitRecommendationEngine.pickShownPage(pool, OutfitRecommendationEngine.TOP_N), page)
+        assertEquals(listOf(25 to false), calls)
     }
 
     // Learned taste is paused (#142): stored weights are ignored and nothing is trained,

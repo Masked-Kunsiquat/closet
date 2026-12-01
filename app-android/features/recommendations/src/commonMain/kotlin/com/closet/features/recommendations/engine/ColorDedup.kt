@@ -1,9 +1,9 @@
 package com.closet.features.recommendations.engine
 
 /**
- * The key near-duplicate trimming groups candidates by, shared by serving
- * ([OutfitRecommendationEngine]) and training ([com.closet.features.recommendations.engine.learning.HistoricalStratumBuilder])
- * so their control sets agree. Two items of one role with the same key are near-identical.
+ * The key [OutfitRecommendationEngine]'s near-duplicate trimming groups candidates by. Two items
+ * of one role with the same key are near-identical. (Training no longer uses it: the historical
+ * strata stopped de-duplicating in #135.)
  *
  * The colour part, in order:
  * 1. [EngineItem.colorHexes] non-empty: the sorted, distinct set of each tag's colour-name hex
@@ -13,7 +13,10 @@ package com.closet.features.recommendations.engine
  * 2. No hexes but [EngineItem.colorFamilies] non-empty: the sorted families.
  * 3. Neither: unique to the item, so it never collapses.
  *
- * The subcategory is always part of the key.
+ * The subcategory is always part of the key, and so are the effective [EngineItem.warmthLevel] and
+ * [EngineItem.rainReady]: items that look alike but differ in warmth or rain-readiness are not
+ * near-identical for the day's requirements, so each keeps a representative (otherwise a rain-ready
+ * boot sorted behind its plain twin could be the only rain gear and be dropped).
  */
 internal fun EngineItem.colorDedupKey(): String {
     val color = when {
@@ -22,5 +25,5 @@ internal fun EngineItem.colorDedupKey(): String {
         colorFamilies.isNotEmpty() -> "f:" + colorFamilies.sorted().joinToString(",")
         else -> return "no-color-$id"
     }
-    return "$color::$subcategoryId"
+    return "$color::$subcategoryId::$warmthLevel::$rainReady"
 }

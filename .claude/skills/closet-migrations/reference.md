@@ -41,7 +41,7 @@ T-Shirt, Tank Top, Blouse, Shirt, Polo, Sweater, Hoodie, Sweatshirt, Cardigan, B
 Jeans, Trousers/Slacks, Chinos, Shorts, Skirt, Leggings, Joggers/Sweatpants
 
 ### Outerwear
-Jacket, Coat, Blazer, Vest, Raincoat
+Jacket, Coat, Blazer, Vest, Raincoat, Trench Coat
 
 ### Dresses & Jumpsuits
 Dress, Romper, Jumpsuit

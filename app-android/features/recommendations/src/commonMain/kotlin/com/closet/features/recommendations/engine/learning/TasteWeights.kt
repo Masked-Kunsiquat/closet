@@ -10,14 +10,14 @@ import kotlin.math.abs
  * (McFadden discrete choice model) centered at [DEFAULT] ($\beta_0 = [1, 1, \dots, 1]^\top$).
  *
  * Feature index mapping:
- * - 0: [meanItem] — log mean per-item score (weather suitability and wear recency).
+ * - 0: [meanItem] — log mean per-item score (wear recency and season preference).
  * - 1: [hueHarmony] — $(1 - W) \ln(\text{hueMultiplier})$ across chromatic hex pairs.
  * - 2: [familyHarmony] — $(1 - W) \ln(\text{familyMultiplier})$ across coarse color-family pairs.
  * - 3: [patternMix] — $(1 - W) \ln(\text{patternMultiplier})$ (single patterned bonus / multi-pattern clash).
  * - 4: [formalityGap] — $(1 - W) \ln(\text{formalityMultiplier})$ across item pairs.
  * - 5: [historyLift] — $W \ln(H)$ co-wear habit lift weighted by evidence confidence $W$.
- * - 6: [layering] — $\ln(\text{layeringMultiplier})$ weather layering fit.
- * - 7: [footwear] — $\ln(\text{footwearMultiplier})$ missing-footwear penalty.
+ * - 6: [layering] — $\ln(\text{warmthFit})$, the outfit's clo against the day's warmth need.
+ * - 7: [footwear] — $\ln(\text{relaxedTerms})$, the relaxed footwear and rain preferences.
  * - 8: [chromaMatch] - mean chroma gap over harmony-color pairs, over 0.1 (times the rule weight).
  * - 9: [lightnessSpread] - mean lightness gap of same-hue pairs, over 0.1 (times the rule weight).
  */

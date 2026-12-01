@@ -49,7 +49,7 @@ class MappingTest {
         val seeded = mapOf(
             "Tops" to listOf("T-Shirt", "Tank Top", "Blouse", "Shirt", "Polo", "Sweater", "Hoodie", "Sweatshirt", "Cardigan", "Bodysuit"),
             "Bottoms" to listOf("Jeans", "Trousers/Slacks", "Chinos", "Shorts", "Skirt", "Leggings", "Joggers/Sweatpants"),
-            "Outerwear" to listOf("Jacket", "Coat", "Blazer", "Vest", "Raincoat"),
+            "Outerwear" to listOf("Jacket", "Coat", "Blazer", "Vest", "Raincoat", "Trench Coat"),
             "Dresses & Jumpsuits" to listOf("Dress", "Romper", "Jumpsuit"),
             "Footwear" to listOf("Sneakers", "Boots", "Sandals", "Dress Shoes", "Slippers"),
             "Accessories" to listOf("Belt", "Hat/Cap", "Scarf", "Sunglasses", "Watch", "Jewelry", "Tie", "Cufflinks"),

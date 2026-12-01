@@ -307,7 +307,7 @@ class RecommendationViewModel(
     /**
      * Runs the full engine pipeline:
      * 1. Transitions to [Loading].
-     * 2. Calls [RecommendationRepository.getCandidates] for the hard-filtered pool.
+     * 2. Calls [RecommendationRepository.getCandidates] for the candidate pool.
      * 3. Executes the four score queries in parallel.
      * 4. Maps results to [EngineInput] (including [CandidateItem] → [EngineItem]).
      * 5. Calls [OutfitRecommendationEngine.recommend], excluding every combo shown so far this
@@ -386,7 +386,11 @@ class RecommendationViewModel(
         val runEngineOnce = { exclude: Set<Set<Long>> ->
             // First pick of a session is seeded by the date; Regenerate is unseeded.
             val jitter = if (firstOfSession) Random(today.toEpochDays()) else Random(Random.nextLong())
-            pipeline.recommend(input, baseRequest.copy(topN = topN, exclude = exclude, jitter = jitter))
+            // Without AI the engine's combos are the shown page; with AI they are the scorer's pool.
+            pipeline.recommend(
+                input,
+                baseRequest.copy(topN = topN, exclude = exclude, jitter = jitter, shownPage = !aiReady),
+            )
         }
         val shownSoFar = shownComboKeys.toSet()
         var programmaticCombos = runEngineOnce(shownSoFar)
@@ -402,7 +406,7 @@ class RecommendationViewModel(
         if (programmaticCombos.isEmpty()) return emptyList()
 
         // 7. Per-item scores used by the engine — needed for ClothingItemDto suitability hints.
-        //    Uses the engine's own per-item scoring (weather signals + wear recency).
+        //    Uses the engine's own per-item scoring (wear recency × season preference).
         val itemScoresForScorer: Map<Long, Double> = input.candidates.associate { item ->
             item.id to engine.itemScore(item, input)
         }
@@ -423,8 +427,13 @@ class RecommendationViewModel(
             null
         }
 
-        // AI fallback shows only the default page, so only what is shown gets recorded.
-        return aiCombos ?: programmaticCombos.take(OutfitRecommendationEngine.TOP_N)
+        // AI fallback shows only the default page, so only what is shown gets recorded. Without AI
+        // the engine already picked that page; from the AI path's pool it is picked here.
+        return aiCombos ?: if (aiReady) {
+            OutfitRecommendationEngine.pickShownPage(programmaticCombos, OutfitRecommendationEngine.TOP_N)
+        } else {
+            programmaticCombos
+        }
     }
 
     /**
