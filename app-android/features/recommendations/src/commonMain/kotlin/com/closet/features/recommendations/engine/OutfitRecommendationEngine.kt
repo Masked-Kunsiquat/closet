@@ -284,8 +284,9 @@ class OutfitRecommendationEngine private constructor(
      * @param shownPage True when the combos are the page the user sees: the page is then picked
      *                  by [pickShownPage] (outfits that differ in at least two items). False
      *                  (default) for a pool, which prefers distinct cores only.
-     * @return Up to [topN] [OutfitCombo]s, best first, and the active requirements that were
-     *         relaxed. With [shownPage] the combos prefer distinct cores and every two of them
+     * @return Up to [topN] [OutfitCombo]s, best first, the active requirements that were
+     *         relaxed, and which of those letting the wash in would have kept
+     *         ([EngineResult.washWouldKeep]). With [shownPage] the combos prefer distinct cores and every two of them
      *         differ in at least two items where the pool allows; otherwise they prefer distinct
      *         cores only. The combos are empty if the wardrobe cannot form any
      *         valid, non-excluded outfit within the widened beams.
@@ -301,8 +302,16 @@ class OutfitRecommendationEngine private constructor(
         var coreBeam = CORE_BEAM
         var beamPerCore = BEAM_PER_CORE
         val plan = planDay(input)
-        val kept = keptRequirements(input, plan)
+        val floor = if (plan.active.isEmpty()) 0 else feasiblePageSize(input, plan, emptySet())
+        val kept = keptRequirements(input, plan, floor)
         val relaxed = plan.active - kept
+        // The plan depends on what is owned, not on what is clean (resolution 2), so the same plan
+        // and floor tell whether letting the wash in would have kept each relaxed requirement.
+        val washWouldKeep = if (input.includeWash || relaxed.isEmpty()) {
+            emptySet()
+        } else {
+            relaxed intersect keptRequirements(input.copy(includeWash = true), plan, floor)
+        }
         val context = StageTwoContext(
             warmthNeedClo = plan.warmthNeedClo,
             relaxedFootwearPreferred = Requirement.FOOTWEAR in relaxed &&
@@ -321,7 +330,7 @@ class OutfitRecommendationEngine private constructor(
             beamPerCore = minOf(beamPerCore * 2, MAX_WIDENED_BEAM_PER_CORE)
             result = assembleAtBeams()
         }
-        return EngineResult(result, relaxed)
+        return EngineResult(result, relaxed, washWouldKeep)
     }
 
     /**
@@ -330,11 +339,11 @@ class OutfitRecommendationEngine private constructor(
      * priority order, each active requirement is kept when the page still gets at least the floor
      * with it added to those already kept. So the least important requirements are relaxed first.
      * Every pass runs at the default beams, with no exclusion and no jitter, so Regenerate and a
-     * larger page reuse the same set.
+     * larger page reuse the same set. [floor] is passed in so the wash check
+     * ([EngineResult.washWouldKeep]) measures against the same page size.
      */
-    private fun keptRequirements(input: EngineInput, plan: DayPlan): Set<Requirement> {
+    private fun keptRequirements(input: EngineInput, plan: DayPlan, floor: Int): Set<Requirement> {
         if (plan.active.isEmpty()) return emptySet()
-        val floor = feasiblePageSize(input, plan, emptySet())
         if (floor == 0) return plan.active
         val kept = mutableSetOf<Requirement>()
         for (requirement in Requirement.entries) {
