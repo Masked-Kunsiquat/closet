@@ -8,8 +8,24 @@ Versions correspond to `versionName` in `app/build.gradle.kts`.
 
 ## [Unreleased]
 
+---
+
+## [0.10.0] — 2026-12-03
+
+Suggestions now settle **what today requires before ranking anything**: the occasion, shoes, enough warmth for the morning low, and rain gear when it's wet. When the wardrobe can't meet every rule, a short note says which one gave way and whether the clothes for it are in the wash, and a switch lets you include items in the wash. Items gain a warmth level and rain-readiness, which you can override. Colour tagging was rebuilt to measure how colours really look. Learned taste was added but is paused until it proves itself.
+
 ### Added
+- **Outfits that suit the day** (issue #147):
+  - The occasion you pick, shoes, enough warmth for the day's low, and rain gear on wet days are requirements. Outfits are not merely nudged towards them.
+  - Heavy coats are left out when the high reaches 22 °C (72 °F), and sandals and slippers when the low drops below 10 °C (50 °F).
+  - Sweaters and cardigans can be layered over a top, and a scarf or hat can be added on cold days.
+  - The three outfits shown always differ in at least two pieces. Regenerate never quietly loosens the rules.
+- **A note when a rule had to give way**, for example "Not enough “Formal” outfits today. Showing other occasions." It says when the clothes that would meet the rule are in the wash.
+- **"Include items in the wash"** on the weather sheet. It is off by default and lasts until you start a new set of suggestions. An outfit containing a dirty item is labelled "Needs a quick wash".
+- **Warmth and rain-readiness for every item**, worked out from its category, subcategory and materials and refined by when you actually wear it. You can override both on the item form: Warmth runs from none to heavy, and Rain-ready is yes or no. Auto keeps the worked-out value.
+- **Weather fit for rarely worn items**: an item's material and subcategory give it a sensible temperature range until you have worn it enough for its own history to count.
 - **Re-detect colors**: re-measure an item's colours from its photo with a preview, or re-detect your whole wardrobe from Settings. Colours you set by hand, including clearing them, are never changed automatically.
+- **Learned taste** (issue #114): suggestions can weight their scoring by what you actually wear, trained on the phone from your wear log. It is currently paused (see Fixed).
 - **Two new learned taste signals** (intensity match, and light/dark contrast within a hue). They have no effect until they are learned, and learned taste is currently paused (see Fixed).
 - **Chat colour search understands basic colour words**: "blue" covers navy, royal, sky, denim and teal, and "grey" covers charcoal. Item results now include each colour's share of the item.
 
@@ -17,8 +33,13 @@ Versions correspond to `versionName` in `app/build.gradle.kts`.
 - **Better automatic colour tags**: photos are analysed by how colours really look, with the background ignored, and each tag remembers its real shade and how much of the item it covers. Colours you set yourself are never overwritten.
 - **Clothing-realistic base colours**: ten base colour swatches were re-picked so they look like clothes (Brown is brown, Navy is navy), and Navy is no longer treated as a neutral.
 - **Outfit colour harmony uses each item's measured shade**: suggestions use the painter's colour wheel (complementary and analogous pairs get a small boost), neutrals sit out, and accent colours are weighted by their share of the item. Harmony is now a bonus only; there are no colour-clash penalties.
+- **Suggestions follow the rules first and taste second.** The old weather and shoe nudges are replaced by the requirements above. Within them, clothes that are out of season, dirty, or chosen only because a rule gave way are ranked slightly lower.
 
 ### Fixed
+- **The closet grid returns to the top when you change the sort or filters**, so the new top items are visible (issue #103).
+- **The category launcher shortcut opens the closet filtered to that category**, even when the closet is already open (issue #110).
+- **Stats: Wear by Category shows its category labels** (issue #80).
+- **Occasional crashes when the database closed right after saving an item**: saves now wait for the item's search description to be written (issue #140).
 - Learned taste no longer inverts the rules (suggestions without shoes); weights retrain once.
 - **Learned taste is paused**: suggestions use the built-in rules, which still favour outfits you wear together. On real wear histories, learned weights could make suggestions worse (for example, dropping shoes). The learner's checks were hardened (it is tested on outfits it hasn't seen, repeats aren't counted as extra evidence, and it needs 20 different outfits), but it stays off until a redesign proves itself on realistic histories.
 
