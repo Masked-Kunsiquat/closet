@@ -28,8 +28,8 @@
 
 | Name | Text |
 |---|---|
-| `recs_note_occasion_wash` | Nothing clean matches %1$s. Showing other occasions. |
-| `recs_note_occasion_other` | Not enough matches %1$s today. Showing other occasions. |
+| `recs_note_occasion_wash` | Your “%1$s” pieces are in the wash. Showing other occasions. |
+| `recs_note_occasion_other` | Not enough “%1$s” outfits today. Showing other occasions. |
 | `recs_note_footwear_wash` | No suitable shoes are clean. These outfits skip shoes. |
 | `recs_note_footwear_other` | None of your shoes suit today. These outfits skip shoes. |
 | `recs_note_warmth_wash` | Nothing warm enough is clean. These outfits may be cold. |

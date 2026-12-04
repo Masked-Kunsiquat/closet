@@ -18,6 +18,7 @@ import com.closet.features.recommendations.engine.ColorHex
 import com.closet.features.recommendations.engine.core
 import com.closet.features.recommendations.engine.item as engineItem
 import com.closet.features.recommendations.engine.EngineInput
+import com.closet.features.recommendations.engine.EngineResult
 import com.closet.features.recommendations.engine.OutfitCombo
 import com.closet.features.recommendations.engine.OutfitRecommendationEngine
 import com.closet.features.recommendations.engine.key
@@ -144,7 +145,7 @@ class RecommendationViewModelSessionTest {
         val repo = mockk<RecommendationRepository>()
         val engine = mockk<OutfitRecommendationEngine>()
         val captured = slot<EngineInput>()
-        every { engine.recommend(capture(captured), any(), any(), any(), any()) } returns emptyList()
+        every { engine.recommendDetailed(capture(captured), any(), any(), any(), any()) } returns EngineResult(emptyList(), emptySet())
         val vm = buildViewModel(aiReady = false, repo = repo, engine = engine)
         coEvery { repo.getCoWearPairs(any()) } returns DataResult.Success(listOf(ItemPair(1, 3, 4)))
         coEvery { repo.getItemLogCounts(any()) } returns
@@ -224,7 +225,7 @@ class RecommendationViewModelSessionTest {
         fun seasonFor(instant: String): String? {
             val engine = mockk<OutfitRecommendationEngine>()
             val captured = slot<EngineInput>()
-            every { engine.recommend(capture(captured), any(), any(), any(), any()) } returns emptyList()
+            every { engine.recommendDetailed(capture(captured), any(), any(), any(), any()) } returns EngineResult(emptyList(), emptySet())
             buildViewModel(
                 aiReady = false,
                 clock = FixedAppClock(Instant.parse(instant)),
@@ -328,9 +329,9 @@ class RecommendationViewModelSessionTest {
         pool: List<OutfitCombo>,
         calls: MutableList<Pair<Int, Boolean>>,
     ): OutfitRecommendationEngine = mockk {
-        every { recommend(any(), any(), any(), any(), any()) } answers {
+        every { recommendDetailed(any(), any(), any(), any(), any()) } answers {
             calls += secondArg<Int>() to arg<Boolean>(4)
-            pool
+            EngineResult(pool, emptySet())
         }
         every { itemScore(any(), any()) } returns 1.0
     }

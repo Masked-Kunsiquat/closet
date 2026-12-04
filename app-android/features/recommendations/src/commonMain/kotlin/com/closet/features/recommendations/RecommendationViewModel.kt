@@ -390,7 +390,7 @@ class RecommendationViewModel(
             pipeline.recommend(
                 input,
                 baseRequest.copy(topN = topN, exclude = exclude, jitter = jitter, shownPage = !aiReady),
-            )
+            ).combos
         }
         val shownSoFar = shownComboKeys.toSet()
         var programmaticCombos = runEngineOnce(shownSoFar)
