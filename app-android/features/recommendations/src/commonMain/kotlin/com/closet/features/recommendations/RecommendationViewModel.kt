@@ -15,6 +15,7 @@ import com.closet.core.data.repository.WeatherRepository
 import com.closet.core.data.util.DataResult
 import com.closet.features.recommendations.engine.EngineInput
 import com.closet.features.recommendations.engine.EngineItem
+import com.closet.features.recommendations.engine.EngineResult
 import com.closet.features.recommendations.engine.EngineWeather
 import com.closet.features.recommendations.engine.OutfitCombo
 import com.closet.features.recommendations.engine.buildItemNeighbors
@@ -27,7 +28,9 @@ import com.closet.features.recommendations.engine.learning.TasteWeightTrainer
 import com.closet.features.recommendations.engine.learning.TasteWeights
 import com.closet.features.recommendations.ai.OutfitCoherenceScorer
 import com.closet.features.recommendations.engine.OutfitRecommendationEngine
+import com.closet.features.recommendations.model.RelaxationNote
 import com.closet.features.recommendations.model.WeatherConditions
+import com.closet.features.recommendations.model.relaxationNotes
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
@@ -201,15 +204,18 @@ class RecommendationViewModel(
      * User confirms the weather sheet — extract the occasion from the current state,
      * then run the engine with the supplied weather.
      */
-    fun onWeatherConfirmed(weather: WeatherConditions) {
+    fun onWeatherConfirmed(weather: WeatherConditions, includeWash: Boolean = false) {
         val occasionId = (uiState.value as? RecommendationUiState.WeatherSheet)?.occasionId
-        runEngine(occasionId = occasionId, weather = weather, firstOfSession = true)
+        runEngine(occasionId = occasionId, weather = weather, includeWash = includeWash, firstOfSession = true)
     }
 
-    /** User skips the weather sheet — run the engine with no weather input. */
-    fun onWeatherSkipped() {
+    /**
+     * User skips the weather sheet — run the engine with no weather input. [includeWash] is the
+     * sheet's "Include items in the wash" switch, which applies either way.
+     */
+    fun onWeatherSkipped(includeWash: Boolean = false) {
         val occasionId = (uiState.value as? RecommendationUiState.WeatherSheet)?.occasionId
-        runEngine(occasionId = occasionId, weather = null, firstOfSession = true)
+        runEngine(occasionId = occasionId, weather = null, includeWash = includeWash, firstOfSession = true)
     }
 
     /**
@@ -217,12 +223,12 @@ class RecommendationViewModel(
      * that produced the current [RecommendationUiState.Results] or [RecommendationUiState.NoResults].
      */
     fun onRegenerate() {
-        val (occasionId, weather) = when (val s = uiState.value) {
-            is RecommendationUiState.Results -> s.occasionId to s.weather
-            is RecommendationUiState.NoResults -> s.occasionId to s.weather
+        val (occasionId, weather, includeWash) = when (val s = uiState.value) {
+            is RecommendationUiState.Results -> Triple(s.occasionId, s.weather, s.includeWash)
+            is RecommendationUiState.NoResults -> Triple(s.occasionId, s.weather, s.includeWash)
             else -> return
         }
-        runEngine(occasionId = occasionId, weather = weather, firstOfSession = false)
+        runEngine(occasionId = occasionId, weather = weather, includeWash = includeWash, firstOfSession = false)
     }
 
     /**
@@ -318,7 +324,12 @@ class RecommendationViewModel(
      * 7. Optional AI curation of the pool; the shown page's keys are recorded in [shownComboKeys].
      * 8. Transitions to [Results], [NoResults] or [Error].
      */
-    private fun runEngine(occasionId: Long?, weather: WeatherConditions?, firstOfSession: Boolean) {
+    private fun runEngine(
+        occasionId: Long?,
+        weather: WeatherConditions?,
+        includeWash: Boolean,
+        firstOfSession: Boolean,
+    ) {
         runJob?.cancel()
         if (firstOfSession) { // new suggestion session
             shownComboKeys.clear()
@@ -327,16 +338,19 @@ class RecommendationViewModel(
         _uiState.value = RecommendationUiState.Loading
         runJob = viewModelScope.launch {
             try {
-                val combos = fetchAndRun(occasionId, weather, firstOfSession)
+                val outcome = fetchAndRun(occasionId, weather, includeWash, firstOfSession)
+                val combos = outcome.combos
                 lastPageKeys = combos.map { it.key() }.toSet()
                 shownComboKeys.addAll(lastPageKeys)
                 _uiState.value = if (combos.isEmpty()) {
-                    RecommendationUiState.NoResults(occasionId = occasionId, weather = weather)
+                    RecommendationUiState.NoResults(occasionId = occasionId, weather = weather, includeWash = includeWash)
                 } else {
                     RecommendationUiState.Results(
                         combos = combos,
                         occasionId = occasionId,
-                        weather = weather
+                        weather = weather,
+                        notes = outcome.notes,
+                        includeWash = includeWash,
                     )
                 }
             } catch (e: CancellationException) {
@@ -351,7 +365,10 @@ class RecommendationViewModel(
     }
 
     /**
-     * Data fetch + engine for one run; returns the [OutfitCombo]s to show.
+     * Data fetch + engine for one run; returns the [OutfitCombo]s to show and the run's
+     * relaxation notes. Every engine run in one call (including the wrap-around retries) uses
+     * the same kept requirements, so the last result's notes describe the page, also when the
+     * AI scorer replaces it.
      *
      * [pipeline] builds the [EngineInput] once (candidates, parallel score queries, taste
      * weights); this function owns the session parts: the exclusion wrap-around, the AI pool
@@ -362,8 +379,9 @@ class RecommendationViewModel(
     private suspend fun fetchAndRun(
         occasionId: Long?,
         weather: WeatherConditions?,
+        includeWash: Boolean,
         firstOfSession: Boolean
-    ): List<OutfitCombo> {
+    ): RunOutcome {
         val today = clock.today()
 
         // 1–6. Candidates → parallel queries → EngineInput (see RecommendationPipeline).
@@ -373,8 +391,9 @@ class RecommendationViewModel(
             weather = weather,
             topN = OutfitRecommendationEngine.TOP_N,
             jitter = Random(today.toEpochDays()),
+            includeWash = includeWash,
         )
-        val input = pipeline.engineInput(baseRequest) ?: return emptyList()
+        val input = pipeline.engineInput(baseRequest) ?: return RunOutcome(emptyList(), emptyList())
 
         // 6. Run the pure engine — expand the pool when AI is ready so the scorer
         //    has more combos to curate from. Regenerate excludes combos already shown
@@ -383,6 +402,7 @@ class RecommendationViewModel(
         //    Regenerate uses an unseeded Random.
         val aiReady = isAiReady()
         val topN = if (aiReady) 25 else OutfitRecommendationEngine.TOP_N
+        var lastResult: EngineResult? = null
         val runEngineOnce = { exclude: Set<Set<Long>> ->
             // First pick of a session is seeded by the date; Regenerate is unseeded.
             val jitter = if (firstOfSession) Random(today.toEpochDays()) else Random(Random.nextLong())
@@ -390,7 +410,7 @@ class RecommendationViewModel(
             pipeline.recommend(
                 input,
                 baseRequest.copy(topN = topN, exclude = exclude, jitter = jitter, shownPage = !aiReady),
-            ).combos
+            ).also { lastResult = it }.combos
         }
         val shownSoFar = shownComboKeys.toSet()
         var programmaticCombos = runEngineOnce(shownSoFar)
@@ -403,7 +423,8 @@ class RecommendationViewModel(
             }
             if (programmaticCombos.isEmpty()) programmaticCombos = runEngineOnce(emptySet())
         }
-        if (programmaticCombos.isEmpty()) return emptyList()
+        if (programmaticCombos.isEmpty()) return RunOutcome(emptyList(), emptyList())
+        val notes = lastResult?.let { relaxationNotes(it, input.occasion) }.orEmpty()
 
         // 7. Per-item scores used by the engine — needed for ClothingItemDto suitability hints.
         //    Uses the engine's own per-item scoring (wear recency × season preference).
@@ -429,12 +450,16 @@ class RecommendationViewModel(
 
         // AI fallback shows only the default page, so only what is shown gets recorded. Without AI
         // the engine already picked that page; from the AI path's pool it is picked here.
-        return aiCombos ?: if (aiReady) {
+        val shown = aiCombos ?: if (aiReady) {
             OutfitRecommendationEngine.pickShownPage(programmaticCombos, OutfitRecommendationEngine.TOP_N)
         } else {
             programmaticCombos
         }
+        return RunOutcome(shown, notes)
     }
+
+    /** What one run shows: the page and its relaxation notes. */
+    private data class RunOutcome(val combos: List<OutfitCombo>, val notes: List<RelaxationNote>)
 
     /**
      * Returns true when AI scoring is both enabled by the user and actually ready to run.

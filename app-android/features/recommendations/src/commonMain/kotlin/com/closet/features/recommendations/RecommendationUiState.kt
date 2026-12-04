@@ -1,6 +1,7 @@
 package com.closet.features.recommendations
 
 import com.closet.features.recommendations.engine.OutfitCombo
+import com.closet.features.recommendations.model.RelaxationNote
 import com.closet.features.recommendations.model.WeatherConditions
 
 /**
@@ -13,7 +14,7 @@ import com.closet.features.recommendations.model.WeatherConditions
  *   Loading → Results    (engine returns ≥1 combo)
  *   Loading → NoResults  (engine returns 0 combos — valid, not an error)
  *   Loading → Error      (repo or engine failure)
- *   Results → Loading    (user taps Regenerate)
+ *   Results → Loading    (user taps Regenerate; the same occasion, weather and wash choice)
  *   NoResults → Loading  (user taps Regenerate)
  *   any → Idle  (user dismisses)
  */
@@ -47,11 +48,17 @@ sealed interface RecommendationUiState {
      * @property combos Up to 3 ranked outfit combinations.
      * @property occasionId The occasion used for this run, or null if skipped.
      * @property weather The weather conditions used for this run, or null if skipped.
+     * @property notes One line per requirement the engine relaxed for this run, in priority
+     *   order (shown above the outfits); empty when nothing was relaxed.
+     * @property includeWash Whether items in the wash were allowed this session ("Include items
+     *   in the wash" on the weather sheet); Regenerate keeps it.
      */
     data class Results(
         val combos: List<OutfitCombo>,
         val occasionId: Long?,
-        val weather: WeatherConditions?
+        val weather: WeatherConditions?,
+        val notes: List<RelaxationNote> = emptyList(),
+        val includeWash: Boolean = false,
     ) : RecommendationUiState
 
     /**
@@ -61,10 +68,12 @@ sealed interface RecommendationUiState {
      *
      * @property occasionId The occasion used for this run, or null if skipped.
      * @property weather The weather conditions used for this run, or null if skipped.
+     * @property includeWash Whether items in the wash were allowed this session.
      */
     data class NoResults(
         val occasionId: Long?,
         val weather: WeatherConditions?,
+        val includeWash: Boolean = false,
     ) : RecommendationUiState
 
     /**
