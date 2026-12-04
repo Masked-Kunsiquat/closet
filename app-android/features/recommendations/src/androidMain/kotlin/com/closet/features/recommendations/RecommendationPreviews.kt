@@ -13,6 +13,8 @@ import com.closet.core.data.model.OccasionEntity
 import com.closet.core.ui.theme.ClosetTheme
 import com.closet.features.recommendations.engine.EngineItem
 import com.closet.features.recommendations.engine.OutfitCombo
+import com.closet.features.recommendations.engine.Requirement
+import com.closet.features.recommendations.model.RelaxationNote
 import com.closet.features.recommendations.model.WeatherConditions
 import com.closet.features.recommendations.ui.OccasionSheetContent
 import com.closet.features.recommendations.ui.OutfitComboCard
@@ -67,6 +69,17 @@ private val previewCombo = OutfitCombo(
     score = 0.87,
 )
 
+/** An outfit whose shirt is in the wash (the "Include items in the wash" switch was on). */
+private val previewDirtyCombo = OutfitCombo(
+    items = listOf(previewItems[0].copy(isClean = false)) + previewItems.drop(1),
+    score = 0.8,
+)
+
+private val previewNotes = listOf(
+    RelaxationNote(Requirement.FOOTWEAR, inWash = false),
+    RelaxationNote(Requirement.RAIN, inWash = true),
+)
+
 private val previewAiCombo = OutfitCombo(
     items = previewItems,
     score = 0.91,
@@ -97,6 +110,7 @@ private fun ResultsContentPreview() {
         Surface(color = MaterialTheme.colorScheme.background) {
             ResultsContent(
                 combos = previewCombos,
+                notes = previewNotes,
                 resolveImage = { null },
                 logItEnabled = false,
                 onLogIt = {},
@@ -155,6 +169,23 @@ private fun OutfitComboCardPreview() {
         Surface(color = MaterialTheme.colorScheme.background) {
             OutfitComboCard(
                 combo = previewCombo,
+                resolveImage = { null },
+                onLogIt = {},
+                onSaveForLater = {},
+                onRegenerate = {},
+                modifier = Modifier.padding(16.dp),
+            )
+        }
+    }
+}
+
+@Preview(showBackground = true, name = "OutfitComboCard - Needs a wash")
+@Composable
+private fun OutfitComboCardNeedsWashPreview() {
+    ClosetTheme {
+        Surface(color = MaterialTheme.colorScheme.background) {
+            OutfitComboCard(
+                combo = previewDirtyCombo,
                 resolveImage = { null },
                 onLogIt = {},
                 onSaveForLater = {},
@@ -236,7 +267,7 @@ private fun WeatherSheetEmptyPreview() {
         Surface(color = MaterialTheme.colorScheme.surface) {
             WeatherSheetContent(
                 prefill = null,
-                onConfirm = {},
+                onConfirm = { _, _ -> },
                 onSkip = {},
             )
         }
@@ -255,7 +286,7 @@ private fun WeatherSheetAutofilledPreview() {
                     isRaining = false,
                     isWindy = true,
                 ),
-                onConfirm = {},
+                onConfirm = { _, _ -> },
                 onSkip = {},
             )
         }

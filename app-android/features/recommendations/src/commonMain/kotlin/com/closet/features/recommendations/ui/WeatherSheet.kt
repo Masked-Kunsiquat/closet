@@ -51,6 +51,7 @@ import com.closet.features.recommendations.resources.recs_weather_condition_snow
 import com.closet.features.recommendations.resources.recs_weather_condition_sunny
 import com.closet.features.recommendations.resources.recs_weather_condition_windy
 import com.closet.features.recommendations.resources.recs_weather_confirm
+import com.closet.features.recommendations.resources.recs_weather_include_wash
 import com.closet.features.recommendations.resources.recs_weather_section_condition
 import com.closet.features.recommendations.resources.recs_weather_section_conditions
 import com.closet.features.recommendations.resources.recs_weather_section_temperature
@@ -93,17 +94,19 @@ private enum class WeatherConditionOption(val labelRes: StringResource) {
  *
  * @param prefill Pre-populated values from the WeatherRepository cache, or null
  *   if no cached forecast is available.
- * @param onConfirm Called with the current form values when the user taps
- *   "Use these conditions". Temp fields left blank produce null in [WeatherConditions].
- * @param onSkip Called when the user taps the "Skip" text button.
+ * @param onConfirm Called with the current form values and the "Include items in the wash"
+ *   switch when the user taps "Use these conditions". Temp fields left blank produce null in
+ *   [WeatherConditions].
+ * @param onSkip Called with the "Include items in the wash" switch when the user taps "Skip".
+ *   The switch starts off each time the sheet opens (spec §3: for that session only).
  * @param onDismiss Called when the sheet is dismissed via swipe or back gesture.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WeatherSheet(
     prefill: WeatherConditions?,
-    onConfirm: (WeatherConditions) -> Unit,
-    onSkip: () -> Unit,
+    onConfirm: (WeatherConditions, includeWash: Boolean) -> Unit,
+    onSkip: (includeWash: Boolean) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -129,8 +132,8 @@ fun WeatherSheet(
 @Composable
 internal fun WeatherSheetContent(
     prefill: WeatherConditions?,
-    onConfirm: (WeatherConditions) -> Unit,
-    onSkip: () -> Unit,
+    onConfirm: (WeatherConditions, includeWash: Boolean) -> Unit,
+    onSkip: (includeWash: Boolean) -> Unit,
 ) {
     // ── Local form state ──────────────────────────────────────────────────────
     // Keys intentionally omit `prefill` so late-arriving autofill doesn't reset
@@ -141,6 +144,7 @@ internal fun WeatherSheetContent(
     var selectedCondition by rememberSaveable { mutableStateOf<WeatherConditionOption?>(null) }
     var isRaining by rememberSaveable { mutableStateOf(false) }
     var isWindy by rememberSaveable { mutableStateOf(false) }
+    var includeWash by rememberSaveable { mutableStateOf(false) }
     var didApplyPrefill by rememberSaveable { mutableStateOf(false) }
 
     // Apply autofill in an effect (not during composition) to avoid mutating
@@ -326,6 +330,24 @@ internal fun WeatherSheetContent(
             )
         }
 
+        // ── Include items in the wash (off by default, this session only) ─────
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(Res.string.recs_weather_include_wash),
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Switch(
+                checked = includeWash,
+                onCheckedChange = { includeWash = it },
+            )
+        }
+
         HorizontalDivider(modifier = Modifier.padding(top = 8.dp))
 
         // ── Actions ───────────────────────────────────────────────────────────
@@ -336,7 +358,7 @@ internal fun WeatherSheetContent(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(onClick = onSkip) {
+            TextButton(onClick = { onSkip(includeWash) }) {
                 Text(stringResource(Res.string.recs_sheet_skip))
             }
 
@@ -350,7 +372,8 @@ internal fun WeatherSheetContent(
                             tempHighC = tempHighText.toDoubleOrNull(),
                             isRaining = isRaining,
                             isWindy = isWindy,
-                        )
+                        ),
+                        includeWash,
                     )
                 },
                 modifier = Modifier.weight(1f, fill = false),

@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -49,6 +51,7 @@ import com.closet.features.recommendations.resources.recs_action_save_for_later
 import com.closet.features.recommendations.resources.recs_ai_pick_badge
 import com.closet.features.recommendations.resources.recs_ai_pick_collapse
 import com.closet.features.recommendations.resources.recs_combo_item_image_description
+import com.closet.features.recommendations.resources.recs_needs_wash_label
 import com.closet.core.ui.resources.Res as CoreRes
 import com.closet.core.ui.resources.ic_symbol_checkroom
 import org.jetbrains.compose.resources.painterResource
@@ -99,8 +102,11 @@ fun OutfitComboCard(
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
     ) {
         Column(
+            // Scrolls when the page is shorter than the card (a relaxation note above the
+            // pager, a large outfit, a small screen), so no item or action is clipped.
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -110,6 +116,15 @@ fun OutfitComboCard(
                 resolveImage = resolveImage,
                 modifier = Modifier.fillMaxWidth(),
             )
+
+            // ── Needs a quick wash (an item in the wash, allowed this session) ─
+            if (combo.items.any { !it.isClean }) {
+                Text(
+                    text = stringResource(Res.string.recs_needs_wash_label),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.tertiary,
+                )
+            }
 
             // ── Item name list ────────────────────────────────────────────────
             Column(
