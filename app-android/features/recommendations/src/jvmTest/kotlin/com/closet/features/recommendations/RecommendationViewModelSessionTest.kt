@@ -18,9 +18,12 @@ import com.closet.features.recommendations.engine.ColorHex
 import com.closet.features.recommendations.engine.core
 import com.closet.features.recommendations.engine.item as engineItem
 import com.closet.features.recommendations.engine.EngineInput
+import com.closet.features.recommendations.engine.EngineResult
 import com.closet.features.recommendations.engine.OutfitCombo
 import com.closet.features.recommendations.engine.OutfitRecommendationEngine
 import com.closet.features.recommendations.engine.key
+import com.closet.features.recommendations.engine.Requirement
+import com.closet.features.recommendations.model.RelaxationNote
 import com.closet.features.recommendations.model.WeatherConditions
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -76,6 +79,7 @@ class RecommendationViewModelSessionTest {
         clock: AppClock = FixedAppClock(Instant.parse("2031-07-10T12:00:00Z")),
         repo: RecommendationRepository = mockk<RecommendationRepository>(),
         engine: OutfitRecommendationEngine = OutfitRecommendationEngine(),
+        scorer: OutfitCoherenceScorer = this.scorer,
     ): RecommendationViewModel {
         coEvery { repo.getCandidates() } returns DataResult.Success(
             listOf(candidate(1, "Top"), candidate(2, "Top"), candidate(3, "Bottom"), candidate(4, "Bottom"))
@@ -144,7 +148,7 @@ class RecommendationViewModelSessionTest {
         val repo = mockk<RecommendationRepository>()
         val engine = mockk<OutfitRecommendationEngine>()
         val captured = slot<EngineInput>()
-        every { engine.recommend(capture(captured), any(), any(), any(), any()) } returns emptyList()
+        every { engine.recommendDetailed(capture(captured), any(), any(), any(), any()) } returns EngineResult(emptyList(), emptySet())
         val vm = buildViewModel(aiReady = false, repo = repo, engine = engine)
         coEvery { repo.getCoWearPairs(any()) } returns DataResult.Success(listOf(ItemPair(1, 3, 4)))
         coEvery { repo.getItemLogCounts(any()) } returns
@@ -224,7 +228,7 @@ class RecommendationViewModelSessionTest {
         fun seasonFor(instant: String): String? {
             val engine = mockk<OutfitRecommendationEngine>()
             val captured = slot<EngineInput>()
-            every { engine.recommend(capture(captured), any(), any(), any(), any()) } returns emptyList()
+            every { engine.recommendDetailed(capture(captured), any(), any(), any(), any()) } returns EngineResult(emptyList(), emptySet())
             buildViewModel(
                 aiReady = false,
                 clock = FixedAppClock(Instant.parse(instant)),
@@ -328,9 +332,9 @@ class RecommendationViewModelSessionTest {
         pool: List<OutfitCombo>,
         calls: MutableList<Pair<Int, Boolean>>,
     ): OutfitRecommendationEngine = mockk {
-        every { recommend(any(), any(), any(), any(), any()) } answers {
+        every { recommendDetailed(any(), any(), any(), any(), any()) } answers {
             calls += secondArg<Int>() to arg<Boolean>(4)
-            pool
+            EngineResult(pool, emptySet())
         }
         every { itemScore(any(), any()) } returns 1.0
     }
@@ -417,5 +421,76 @@ class RecommendationViewModelSessionTest {
         )
         coVerify(exactly = 0) { repo.getTrainingWearLogs() }
         coVerify(exactly = 0) { prefs.setTasteWeights(any(), any()) }
+    }
+
+    // ── PR 3 of #147: the wash choice and the relaxation notes ────────────────
+
+    /** A mocked engine that returns [result] from every run and records each run's input. */
+    private fun washEngine(result: EngineResult, inputs: MutableList<EngineInput>): OutfitRecommendationEngine = mockk {
+        every { recommendDetailed(any(), any(), any(), any(), any()) } answers {
+            inputs += firstArg<EngineInput>()
+            result
+        }
+        every { itemScore(any(), any()) } returns 1.0
+    }
+
+    private val onePage = listOf(
+        OutfitCombo(listOf(engineItem(1, "Top"), engineItem(3, "Bottom")), 1.0),
+        OutfitCombo(listOf(engineItem(2, "Top"), engineItem(4, "Bottom")), 0.9),
+    )
+
+    @Test fun `the wash choice reaches the pipeline`() {
+        val inputs = mutableListOf<EngineInput>()
+        val vm = buildViewModel(aiReady = false, engine = washEngine(EngineResult(onePage, emptySet()), inputs))
+        vm.onWeatherConfirmed(weather, includeWash = true)
+        assertTrue(inputs.isNotEmpty() && inputs.all { it.includeWash }, "inputs ${inputs.map { it.includeWash }}")
+        assertEquals(true, (vm.uiState.value as RecommendationUiState.Results).includeWash)
+    }
+
+    @Test fun `regenerate keeps the wash choice`() {
+        val inputs = mutableListOf<EngineInput>()
+        val vm = buildViewModel(aiReady = false, engine = washEngine(EngineResult(onePage, emptySet()), inputs))
+        vm.onWeatherConfirmed(weather, includeWash = true)
+        inputs.clear()
+        vm.onRegenerate()
+        assertTrue(inputs.isNotEmpty() && inputs.all { it.includeWash }, "inputs ${inputs.map { it.includeWash }}")
+    }
+
+    @Test fun `a new session starts with the wash off`() {
+        val inputs = mutableListOf<EngineInput>()
+        val vm = buildViewModel(aiReady = false, engine = washEngine(EngineResult(onePage, emptySet()), inputs))
+        vm.onWeatherConfirmed(weather, includeWash = true)
+        inputs.clear()
+        vm.onGetSuggestionsClicked()
+        vm.onOccasionSkipped()
+        vm.onWeatherConfirmed(weather)
+        assertTrue(inputs.isNotEmpty() && inputs.none { it.includeWash }, "inputs ${inputs.map { it.includeWash }}")
+    }
+
+    @Test fun `skipping the weather keeps the wash choice`() {
+        val inputs = mutableListOf<EngineInput>()
+        val vm = buildViewModel(aiReady = false, engine = washEngine(EngineResult(onePage, emptySet()), inputs))
+        vm.onWeatherSkipped(includeWash = true)
+        assertTrue(inputs.isNotEmpty() && inputs.all { it.includeWash }, "inputs ${inputs.map { it.includeWash }}")
+    }
+
+    @Test fun `results carry the run's notes`() {
+        val result = EngineResult(onePage, setOf(Requirement.RAIN), washWouldKeep = setOf(Requirement.RAIN))
+        val vm = buildViewModel(aiReady = false, engine = washEngine(result, mutableListOf()))
+        vm.onWeatherConfirmed(weather)
+        val state = assertIs<RecommendationUiState.Results>(vm.uiState.value)
+        assertEquals(listOf(RelaxationNote(Requirement.RAIN, inWash = true)), state.notes)
+    }
+
+    @Test fun `ai picks keep the run's notes`() {
+        val result = EngineResult(onePage, setOf(Requirement.WARMTH))
+        val aiScorer = mockk<OutfitCoherenceScorer> {
+            coEvery { score(any(), any(), any(), any()) } returns onePage.reversed()
+        }
+        val vm = buildViewModel(aiReady = true, engine = washEngine(result, mutableListOf()), scorer = aiScorer)
+        vm.onWeatherConfirmed(weather)
+        val state = assertIs<RecommendationUiState.Results>(vm.uiState.value)
+        assertEquals(onePage.reversed(), state.combos)
+        assertEquals(listOf(RelaxationNote(Requirement.WARMTH, inWash = false)), state.notes)
     }
 }

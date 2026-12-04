@@ -7,6 +7,7 @@ import com.closet.core.data.repository.RecommendationRepository
 import com.closet.core.data.util.DataResult
 import com.closet.core.data.weather.WarmthLevel
 import com.closet.features.recommendations.engine.OutfitRecommendationEngine
+import com.closet.features.recommendations.engine.Requirement
 import com.closet.features.recommendations.engine.learning.TasteWeights
 import com.closet.features.recommendations.model.WeatherConditions
 import io.mockk.coEvery
@@ -79,8 +80,8 @@ class RecommendationPipelineTest {
             listOf(4L, 5L, 6L).map { candidate(it, "Bottom") }
         val pipeline = pipeline(repo(wardrobe))
 
-        val first = pipeline.run(request(seed = 42))
-        val second = pipeline.run(request(seed = 42))
+        val first = pipeline.run(request(seed = 42)).combos
+        val second = pipeline.run(request(seed = 42)).combos
 
         assertTrue(first.isNotEmpty())
         assertEquals(first, second)
@@ -127,11 +128,27 @@ class RecommendationPipelineTest {
         )
         val pipeline = pipeline(repo(wardrobe))
 
-        assertEquals(emptyList(), pipeline.run(request(seed = 42)))
+        assertEquals(emptyList(), pipeline.run(request(seed = 42)).combos)
 
-        val combos = pipeline.run(request(seed = 42).copy(includeWash = true))
+        val combos = pipeline.run(request(seed = 42).copy(includeWash = true)).combos
         assertTrue(combos.isNotEmpty())
         assertTrue(combos.all { combo -> combo.items.any { it.id == 1L } })
+    }
+
+    @Test fun `run returns the relaxed set`() = runTest {
+        val wardrobe = listOf(1L, 2L, 3L).map { candidate(it, "Top") } +
+            candidate(4, "Bottom") +
+            candidate(5, "Outerwear").copy(washStatus = "Dirty")
+        val repo = repo(wardrobe)
+        coEvery { repo.getItemSubcategoryNames(any()) } returns DataResult.Success(mapOf(5L to "Raincoat"))
+        val rainy = request(seed = 42).copy(
+            weather = WeatherConditions(tempLowC = 12.0, tempHighC = 15.0, isRaining = true, isWindy = false),
+        )
+
+        val result = pipeline(repo).run(rainy)
+
+        assertTrue(Requirement.RAIN in result.relaxed, "relaxed ${result.relaxed}")
+        assertTrue(Requirement.RAIN in result.washWouldKeep, "washWouldKeep ${result.washWouldKeep}")
     }
 
     @Test fun `an untagged core item matches a requested occasion`() = runTest {
@@ -139,7 +156,7 @@ class RecommendationPipelineTest {
         val repo = repo(wardrobe)
         coEvery { repo.getOccasionName(7L) } returns DataResult.Success("Work/Business")
 
-        val combos = pipeline(repo).run(request(seed = 42).copy(occasionId = 7L))
+        val combos = pipeline(repo).run(request(seed = 42).copy(occasionId = 7L)).combos
 
         assertTrue(combos.isNotEmpty())
     }
@@ -152,7 +169,7 @@ class RecommendationPipelineTest {
         )
 
         val january = request(seed = 42).copy(today = LocalDate(2031, 1, 10))
-        val combos = pipeline(repo).run(january)
+        val combos = pipeline(repo).run(january).combos
 
         assertTrue(combos.isNotEmpty())
         val input = pipeline(repo).engineInput(january)!!
@@ -163,7 +180,7 @@ class RecommendationPipelineTest {
     @Test fun `no candidates gives an empty list without further queries`() = runTest {
         val repo = repo(emptyList())
 
-        val combos = pipeline(repo).run(request(seed = 42))
+        val combos = pipeline(repo).run(request(seed = 42)).combos
 
         assertEquals(emptyList(), combos)
         coVerify(exactly = 0) { repo.getTempPercentiles(any()) }

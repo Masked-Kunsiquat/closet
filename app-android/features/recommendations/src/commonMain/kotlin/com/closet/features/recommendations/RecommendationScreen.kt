@@ -38,8 +38,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.closet.features.recommendations.engine.OutfitCombo
+import com.closet.features.recommendations.model.RelaxationNote
 import com.closet.features.recommendations.ui.OccasionSheet
 import com.closet.features.recommendations.ui.OutfitComboCard
+import com.closet.features.recommendations.ui.RelaxationNotes
 import com.closet.features.recommendations.ui.WeatherSheet
 import org.koin.compose.viewmodel.koinViewModel
 import org.jetbrains.compose.resources.stringResource
@@ -139,6 +141,7 @@ fun RecommendationScreen(
 
                 is RecommendationUiState.Results -> ResultsContent(
                     combos = contentState.combos,
+                    notes = contentState.notes,
                     resolveImage = { path -> viewModel.resolveImage(path) },
                     logItEnabled = onNavigateToLog != null,
                     onLogIt = viewModel::onLogIt,
@@ -249,6 +252,7 @@ private fun LoadingContent(
 @Composable
 internal fun ResultsContent(
     combos: List<OutfitCombo>,
+    notes: List<RelaxationNote>,
     resolveImage: (String?) -> String?,
     logItEnabled: Boolean,
     onLogIt: (OutfitCombo) -> Unit,
@@ -265,6 +269,12 @@ internal fun ResultsContent(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        // ── Relaxation note (what was relaxed and why) ───────────────────────
+        RelaxationNotes(
+            notes = notes,
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp),
+        )
+
         HorizontalPager(
             state = pagerState,
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),

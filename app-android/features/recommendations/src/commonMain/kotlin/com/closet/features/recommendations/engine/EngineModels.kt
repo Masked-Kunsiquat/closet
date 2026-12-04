@@ -215,8 +215,15 @@ data class OutfitCombo(
  * @property combos  The outfits, best first (what [OutfitRecommendationEngine.recommend] returns).
  * @property relaxed The day's active requirements that were not kept, because keeping them would
  *                   leave fewer outfits than the page could otherwise show.
+ * @property washWouldKeep The [relaxed] requirements that the same greedy keep would have kept had
+ *                   [EngineInput.includeWash] been true: those relaxed because the items that meet
+ *                   them are in the wash. Always empty when the wash was already included.
  */
-data class EngineResult(val combos: List<OutfitCombo>, val relaxed: Set<Requirement>)
+data class EngineResult(
+    val combos: List<OutfitCombo>,
+    val relaxed: Set<Requirement>,
+    val washWouldKeep: Set<Requirement> = emptySet(),
+)
 
 /**
  * Identity of a combo: the set of its item IDs. Used for exclusion of already-shown combos

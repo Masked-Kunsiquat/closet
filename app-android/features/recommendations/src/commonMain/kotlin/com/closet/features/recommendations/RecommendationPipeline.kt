@@ -13,10 +13,10 @@ import com.closet.core.data.util.DataResult
 import com.closet.features.recommendations.engine.CoWearStats
 import com.closet.features.recommendations.engine.ColorHex
 import com.closet.features.recommendations.engine.EngineInput
+import com.closet.features.recommendations.engine.EngineResult
 import com.closet.features.recommendations.engine.EngineItem
 import com.closet.features.recommendations.engine.EngineOccasion
 import com.closet.features.recommendations.engine.EngineWeather
-import com.closet.features.recommendations.engine.OutfitCombo
 import com.closet.features.recommendations.engine.OutfitRecommendationEngine
 import com.closet.features.recommendations.engine.buildItemNeighbors
 import com.closet.features.recommendations.engine.formalityLevel
@@ -56,15 +56,21 @@ internal class RecommendationPipeline(
     private val computationDispatcher: CoroutineDispatcher,
     private val tasteWeights: suspend (totalLogCount: Int) -> TasteWeights,
 ) {
-    /** Candidates → parallel queries → EngineInput → one engine.recommend. Empty candidates → emptyList(). */
-    suspend fun run(request: PipelineRequest): List<OutfitCombo> {
-        val input = engineInput(request) ?: return emptyList()
+    /**
+     * Candidates → parallel queries → EngineInput → one engine run. Empty candidates → an empty
+     * [EngineResult] with nothing relaxed.
+     */
+    suspend fun run(request: PipelineRequest): EngineResult {
+        val input = engineInput(request) ?: return EngineResult(emptyList(), emptySet())
         return recommend(input, request)
     }
 
-    /** Runs the engine once on an already-built [input], with [request]'s topN, exclusion, jitter and shownPage. */
-    fun recommend(input: EngineInput, request: PipelineRequest): List<OutfitCombo> =
-        engine.recommend(
+    /**
+     * Runs the engine once on an already-built [input], with [request]'s topN, exclusion, jitter and
+     * shownPage. The [EngineResult] carries the combos and what was relaxed (for the note).
+     */
+    fun recommend(input: EngineInput, request: PipelineRequest): EngineResult =
+        engine.recommendDetailed(
             input,
             topN = request.topN,
             exclude = request.exclude,

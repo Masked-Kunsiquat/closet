@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AssistChip
@@ -36,6 +37,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -51,6 +53,7 @@ import com.closet.features.recommendations.resources.recs_weather_condition_snow
 import com.closet.features.recommendations.resources.recs_weather_condition_sunny
 import com.closet.features.recommendations.resources.recs_weather_condition_windy
 import com.closet.features.recommendations.resources.recs_weather_confirm
+import com.closet.features.recommendations.resources.recs_weather_include_wash
 import com.closet.features.recommendations.resources.recs_weather_section_condition
 import com.closet.features.recommendations.resources.recs_weather_section_conditions
 import com.closet.features.recommendations.resources.recs_weather_section_temperature
@@ -93,17 +96,19 @@ private enum class WeatherConditionOption(val labelRes: StringResource) {
  *
  * @param prefill Pre-populated values from the WeatherRepository cache, or null
  *   if no cached forecast is available.
- * @param onConfirm Called with the current form values when the user taps
- *   "Use these conditions". Temp fields left blank produce null in [WeatherConditions].
- * @param onSkip Called when the user taps the "Skip" text button.
+ * @param onConfirm Called with the current form values and the "Include items in the wash"
+ *   switch when the user taps "Use these conditions". Temp fields left blank produce null in
+ *   [WeatherConditions].
+ * @param onSkip Called with the "Include items in the wash" switch when the user taps "Skip".
+ *   The switch starts off each time the sheet opens (spec §3: for that session only).
  * @param onDismiss Called when the sheet is dismissed via swipe or back gesture.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WeatherSheet(
     prefill: WeatherConditions?,
-    onConfirm: (WeatherConditions) -> Unit,
-    onSkip: () -> Unit,
+    onConfirm: (WeatherConditions, includeWash: Boolean) -> Unit,
+    onSkip: (includeWash: Boolean) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -129,8 +134,8 @@ fun WeatherSheet(
 @Composable
 internal fun WeatherSheetContent(
     prefill: WeatherConditions?,
-    onConfirm: (WeatherConditions) -> Unit,
-    onSkip: () -> Unit,
+    onConfirm: (WeatherConditions, includeWash: Boolean) -> Unit,
+    onSkip: (includeWash: Boolean) -> Unit,
 ) {
     // ── Local form state ──────────────────────────────────────────────────────
     // Keys intentionally omit `prefill` so late-arriving autofill doesn't reset
@@ -141,6 +146,7 @@ internal fun WeatherSheetContent(
     var selectedCondition by rememberSaveable { mutableStateOf<WeatherConditionOption?>(null) }
     var isRaining by rememberSaveable { mutableStateOf(false) }
     var isWindy by rememberSaveable { mutableStateOf(false) }
+    var includeWash by rememberSaveable { mutableStateOf(false) }
     var didApplyPrefill by rememberSaveable { mutableStateOf(false) }
 
     // Apply autofill in an effect (not during composition) to avoid mutating
@@ -276,55 +282,40 @@ internal fun WeatherSheetContent(
             modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
         )
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = stringResource(Res.string.recs_weather_toggle_raining),
-                style = MaterialTheme.typography.bodyLarge,
-            )
-            Switch(
-                checked = isRaining,
-                onCheckedChange = { checked ->
-                    isRaining = checked
-                    selectedCondition = when {
-                        checked && isWindy -> null
-                        checked -> WeatherConditionOption.Rainy
-                        isWindy -> WeatherConditionOption.Windy
-                        else -> null
-                    }
-                },
-            )
-        }
+        SwitchRow(
+            label = stringResource(Res.string.recs_weather_toggle_raining),
+            checked = isRaining,
+            onCheckedChange = { checked ->
+                isRaining = checked
+                selectedCondition = when {
+                    checked && isWindy -> null
+                    checked -> WeatherConditionOption.Rainy
+                    isWindy -> WeatherConditionOption.Windy
+                    else -> null
+                }
+            },
+        )
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = stringResource(Res.string.recs_weather_toggle_windy),
-                style = MaterialTheme.typography.bodyLarge,
-            )
-            Switch(
-                checked = isWindy,
-                onCheckedChange = { checked ->
-                    isWindy = checked
-                    selectedCondition = when {
-                        isRaining && checked -> null
-                        checked -> WeatherConditionOption.Windy
-                        isRaining -> WeatherConditionOption.Rainy
-                        else -> null
-                    }
-                },
-            )
-        }
+        SwitchRow(
+            label = stringResource(Res.string.recs_weather_toggle_windy),
+            checked = isWindy,
+            onCheckedChange = { checked ->
+                isWindy = checked
+                selectedCondition = when {
+                    isRaining && checked -> null
+                    checked -> WeatherConditionOption.Windy
+                    isRaining -> WeatherConditionOption.Rainy
+                    else -> null
+                }
+            },
+        )
+
+        // ── Include items in the wash (off by default, this session only) ─────
+        SwitchRow(
+            label = stringResource(Res.string.recs_weather_include_wash),
+            checked = includeWash,
+            onCheckedChange = { includeWash = it },
+        )
 
         HorizontalDivider(modifier = Modifier.padding(top = 8.dp))
 
@@ -336,7 +327,7 @@ internal fun WeatherSheetContent(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(onClick = onSkip) {
+            TextButton(onClick = { onSkip(includeWash) }) {
                 Text(stringResource(Res.string.recs_sheet_skip))
             }
 
@@ -350,7 +341,8 @@ internal fun WeatherSheetContent(
                             tempHighC = tempHighText.toDoubleOrNull(),
                             isRaining = isRaining,
                             isWindy = isWindy,
-                        )
+                        ),
+                        includeWash,
                     )
                 },
                 modifier = Modifier.weight(1f, fill = false),
@@ -369,3 +361,19 @@ internal fun WeatherSheetContent(
  */
 private fun formatTemp(value: Double): String =
     if (value == kotlin.math.floor(value)) value.toInt().toString() else value.toString()
+
+/** A labelled switch whose whole row is one toggle, so TalkBack reads the label with the switch. */
+@Composable
+private fun SwitchRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text = label, style = MaterialTheme.typography.bodyLarge)
+        Switch(checked = checked, onCheckedChange = null)
+    }
+}
