@@ -87,6 +87,27 @@ class EngineWashReasonTest {
     }
 
     @Test
+    fun `clean rain gear is not blamed on the wash`() {
+        // 2 C in the rain: need 0.64 clo. The clean raincoat (MEDIUM) alone isn't warm enough, the clean
+        // wool coat is but isn't rain-ready, so RAIN relaxes. Washing the sweater would let the raincoat
+        // outfit reach the need, but the rain gear itself is clean: the note must not say it's in the wash.
+        val input = engineInput(
+            candidates = listOf(
+                top(1, "T-Shirt"), top(2, "T-Shirt"), top(3, "T-Shirt"),
+                item(4, "Bottom", subcategoryName = "Jeans"),
+                item(5, "Footwear", subcategoryName = "Sneakers"),
+                item(6, "Outerwear", subcategoryName = "Coat", warmthLevel = WarmthLevel.WARM),
+                item(7, "Outerwear", subcategoryName = "Raincoat", warmthLevel = WarmthLevel.MEDIUM, rainReady = true),
+                item(8, "Top", subcategoryName = "Sweater", warmthLevel = WarmthLevel.MEDIUM, isClean = false),
+            ),
+            weather = weather(tempLow = 2.0, tempHigh = 6.0, isRaining = true),
+        )
+        val result = engine.recommendDetailed(input)
+        assertTrue(RAIN in result.relaxed, "relaxed ${result.relaxed}")
+        assertFalse(RAIN in result.washWouldKeep, "washWouldKeep ${result.washWouldKeep}")
+    }
+
+    @Test
     fun `nothing relaxed means nothing blamed`() {
         val input = engineInput(
             candidates = listOf(

@@ -307,10 +307,16 @@ class OutfitRecommendationEngine private constructor(
         val relaxed = plan.active - kept
         // The plan depends on what is owned, not on what is clean (resolution 2), so the same plan
         // and floor tell whether letting the wash in would have kept each relaxed requirement.
+        // A requirement is blamed on the wash only when a dirty item that meets it exists: the note
+        // says "your rain-ready items are in the wash", which must not be said of clean rain gear
+        // that only needed some other washed item to fit the day.
         val washWouldKeep = if (input.includeWash || relaxed.isEmpty()) {
             emptySet()
         } else {
-            relaxed intersect keptRequirements(input.copy(includeWash = true), plan, floor)
+            (relaxed intersect keptRequirements(input.copy(includeWash = true), plan, floor))
+                .filterTo(mutableSetOf()) { requirement ->
+                    input.candidates.any { !it.isClean && meetsInTheWash(it, requirement, plan) }
+                }
         }
         val context = StageTwoContext(
             warmthNeedClo = plan.warmthNeedClo,
@@ -676,6 +682,22 @@ class OutfitRecommendationEngine private constructor(
     }
 
     /** Open footwear on a day whose low is below [Warmth.OPEN_FOOTWEAR_EXCLUDED_BELOW_LOW_C]. */
+    /**
+     * Whether [item] is the kind of item that meets [requirement], for blaming a relaxed requirement
+     * on the wash ([EngineResult.washWouldKeep]): rain gear for RAIN, closed-enough shoes for FOOTWEAR,
+     * an insulating item for WARMTH, a core item tagged for the occasion (or untagged) for OCCASION.
+     * NOT_TOO_WARM is never blamed on the wash.
+     */
+    private fun meetsInTheWash(item: EngineItem, requirement: Requirement, plan: DayPlan): Boolean =
+        when (requirement) {
+            Requirement.RAIN -> item.isRainGear()
+            Requirement.FOOTWEAR -> item.outfitRole == ROLE_FOOTWEAR && !isOpenOnColdDay(item, plan)
+            Requirement.WARMTH -> item.warmthLevel != WarmthLevel.NONE
+            Requirement.OCCASION -> item.outfitRole in CORE_ROLES &&
+                (item.occasionIds.isEmpty() || plan.occasion?.id in item.occasionIds)
+            Requirement.NOT_TOO_WARM -> false
+        }
+
     private fun isOpenOnColdDay(item: EngineItem, plan: DayPlan): Boolean {
         val lowC = plan.lowC ?: return false
         return lowC < Warmth.OPEN_FOOTWEAR_EXCLUDED_BELOW_LOW_C && Slots.isOpenFootwear(item)
