@@ -1,5 +1,7 @@
 # hangr
 
+> **hangr has moved.** Since 2026-12-26 it is developed in the [`hangr/` folder of the Lattice repository](https://github.com/Masked-Kunsiquat/lattice/tree/main/hangr), with its full history. New releases and [open issues](https://github.com/Masked-Kunsiquat/lattice/issues?q=is%3Aissue+is%3Aopen+label%3Ahangr) are there. A new release installs over the one you have. The releases up to 0.10.0 stay here.
+
 A native Android personal digital wardrobe app. Built with Kotlin and Jetpack Compose, emphasizing a local-first, privacy-focused experience.
 
 ## Features
